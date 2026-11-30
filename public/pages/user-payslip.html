@@ -1229,10 +1229,11 @@
     'use strict';
 
     // ══════════════════════════════════════════════
-    // ROLE FLAG — swap value to match your JWT field
+    // ADMIN ACCESS — HICAD, or a payroll role allowed to see Payslips in
+    // the payroll dashboard (Role Permissions). The server decides; the
+    // admin routes check the same thing.
     // ══════════════════════════════════════════════
     var USER_ROLE = localStorage.getItem('role') || '';
-    var IS_ADMIN = USER_ROLE.toLowerCase() === 'hicad';
 
     // ══════════════════════════════════════════════
     // SHARED HELPERS
@@ -1279,7 +1280,7 @@
     // ══════════════════════════════════════════════
     // ADMIN TAB INIT
     // ══════════════════════════════════════════════
-    if (IS_ADMIN) {
+    function showAdminTab() {
       document.getElementById('ps-tabs').style.display = 'flex';
 
       // Tab switching
@@ -1360,10 +1361,22 @@
     });
 
 
+    if (USER_ROLE.toLowerCase() === 'hicad') {
+      showAdminTab();
+    } else if (USER_ROLE && localStorage.getItem('token')) {
+      fetch('/adm/payslip/access', {
+        headers: { 'Authorization': 'Bearer ' + localStorage.getItem('token') }
+      })
+        .then(function (r) { return r.ok ? r.json() : { admin: false }; })
+        .then(function (d) { if (d && d.admin) showAdminTab(); })
+        .catch(function () { /* no admin tab */ });
+    }
+
     // ══════════════════════════════════════════════
     // ADMIN — OTHERS TAB
+    // (wired for everyone but only reachable through the Admin tab; the
+    // /adm/payslip routes refuse anyone who is not a payslip admin)
     // ══════════════════════════════════════════════
-    if (!IS_ADMIN) return; // stop here for regular users
 
     populateYears('adm-year');
     document.getElementById('adm-month').value = curMonth;
