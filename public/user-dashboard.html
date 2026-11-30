@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="more-assets/css/fontawesome.all.min.css" />
     <link rel="stylesheet" href="styles/output.css" />
     <link rel="stylesheet" href="styles/user-dashboard.css" />
-    <script src="script/choices-v2.js"></script>
+    <script src="script/choices.js"></script>
     <style>
       /* ── Reset / base ─────────────────────────────────────── */
       *,
@@ -26,7 +26,6 @@
           border-color 0.35s ease,
           box-shadow 0.35s ease;
       }
-
     </style>
     <script src="script/async-export.js"></script>
   </head>
@@ -236,8 +235,16 @@
         <div class="divider"></div>
         <div class="quick-actions">
           <!-- Email hidden in DSA — remove style="display: none" to enable -->
-          <button class="btn btn-primary" data-page="email" style="display: none">My Email</button>
-          <button class="btn btn-primary" data-page="payslip">My Payslip</button>
+          <button
+            class="btn btn-primary"
+            data-page="email"
+            style="display: none"
+          >
+            My Email
+          </button>
+          <button class="btn btn-primary" data-page="payslip">
+            My Payslip
+          </button>
         </div>
       </div>
     </div>
@@ -299,7 +306,6 @@
     </div>
 
     <script src="script/user-dashboard.js"></script>
-    
 
     <script>
       /* ── Personnel-form overlay: hide/restore header on demand ── */
