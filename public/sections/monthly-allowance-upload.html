@@ -338,6 +338,14 @@
       carried: ["Already recorded this month", "same"],
       same: ["No change", "same"],
     };
+    // DSS salary check status -> [label, pill colour]
+    const DSS_STATUS = {
+      paid: ["Paid by payroll", "ok"],
+      not_on_sheet: ["Not on DSS sheets", "changed"],
+      not_set_up: ["Not set up for DSS pay", "bad"],
+      new: ["Not in Personnel", "bad"],
+      unmatched: ["Not matched", "bad"],
+    };
     const signed = (n) =>
       !n ? "—" : `${n > 0 ? "+" : "−"}${money(Math.abs(n))}`;
     const ALERT = {
@@ -631,6 +639,34 @@
         );
       }
 
+      if (plan.dss && plan.dss.error) {
+        alerts += alert(
+          "warn",
+          `The DSS salary check could not run (${esc(plan.dss.error)}). The allowances are not affected.`,
+        );
+      } else if (plan.dss) {
+        const d = plan.dss;
+        const dt = d.totals;
+        const checks = [];
+        if (dt.notSetUp)
+          checks.push(`<b>${int(dt.notSetUp)}</b> on the sheets are not set up for DSS pay, so payroll pays them nothing`);
+        if (dt.notInPersonnel)
+          checks.push(`<b>${int(dt.notInPersonnel)}</b> are not in Personnel`);
+        if (dt.unmatched)
+          checks.push(`<b>${int(dt.unmatched)}</b> could not be matched to Personnel`);
+        if (dt.notOnSheet)
+          checks.push(`<b>${int(dt.notOnSheet)}</b> are set up for DSS pay but on neither sheet, and will still be paid (${money(dt.netNotOnSheet)} net)`);
+        alerts += alert(
+          checks.length ? "warn" : "ok",
+          `<b>${d.sheets.map(esc).join(" and ")}</b> are DSS salaries: they are paid through payroll, not loaded here.
+           Projected DSS pay for ${esc(String(d.period.month).padStart(2, "0"))}/${esc(d.period.year)}:
+           <b>${money(dt.net)}</b> net for ${int(dt.staffPaid)} staff (consolidated pay ${money(dt.bp)} + DSS allowances ${money(dt.bt)}
+           − pension ${money(dt.pension)} − NHF ${money(dt.nhf)} − PAYE ${money(dt.paye)}). The sheets total ${money(dt.sheetAmount)}.
+           ${checks.length ? `<br>Check: ${checks.join("; ")}.` : "<br>Everyone on the sheets is set up for DSS pay."}
+           See the DSS Salary tab.`,
+        );
+      }
+
       const created = plan.newElements.filter((e) => e.create);
       if (created.length) {
         alerts += alert(
@@ -740,6 +776,7 @@
     const SUBTABS = [
       ["records", "Records", () => plan.records.length],
       ["sheets", "Sheets", () => plan.sheets.length],
+      ["dss", "DSS Salary", () => (plan.dss && plan.dss.rows ? plan.dss.rows.length : 0)],
       ["employees", "New Staff", () => plan.newEmployees.length],
       ["elements", "New Payment Types", () => plan.newElements.length],
       ["stops", "Not on Sheet", () => plan.stops.length],
@@ -748,7 +785,11 @@
     ];
 
     function renderSubTabs() {
-      $("mau-subtabs").innerHTML = SUBTABS.map(
+      const hasDss = !!(plan.dss && plan.dss.rows);
+      if (subTab === "dss" && !hasDss) subTab = "records";
+      $("mau-subtabs").innerHTML = SUBTABS.filter(
+        ([key]) => key !== "dss" || hasDss,
+      ).map(
         ([key, label, count]) =>
           `<button type="button" data-sub="${key}" class="${key === subTab ? SUB_ON : SUB_OFF}">${label} (${int(count())})</button>`,
       ).join("");
@@ -766,30 +807,47 @@
       renderSubTab();
     }
 
-    function tools(withFilter) {
+    const RECORD_FILTERS = [
+      ["", "All records"],
+      ["write", "Will be written"],
+      ["new", "New inputs (\u00d712)"],
+      ["var", "Variations"],
+      ["cleared", "Variation cleared"],
+      ["same", "Unchanged (nothing to write)"],
+      ["newstaff", "New staff"],
+      ["notes", "Found by account / account differs"],
+    ];
+    const DSS_FILTERS = [
+      ["", "Everyone"],
+      ["check", "Needs checking"],
+      ["paid", "Paid by payroll"],
+      ["not_set_up", "Not set up for DSS pay"],
+      ["new", "Not in Personnel"],
+      ["not_on_sheet", "Set up but not on the sheets"],
+      ["diff", "Pay differs from the sheet"],
+    ];
+
+    function tools(filters, note) {
       $("mau-tools").innerHTML = `
         <input type="text" id="mau-search" value="${esc(search)}" placeholder="Search service no, name, code…"
           class="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
         ${
-          withFilter
-            ? `<select id="mau-filter" class="border border-gray-300 rounded px-2 py-2 text-sm">
-                 <option value="">All records</option>
-                 <option value="write" ${changeFilter === "write" ? "selected" : ""}>Will be written</option>
-                 <option value="new" ${changeFilter === "new" ? "selected" : ""}>New inputs (×12)</option>
-                 <option value="var" ${changeFilter === "var" ? "selected" : ""}>Variations</option>
-                 <option value="cleared" ${changeFilter === "cleared" ? "selected" : ""}>Variation cleared</option>
-                 <option value="same" ${changeFilter === "same" ? "selected" : ""}>Unchanged (nothing to write)</option>
-                 <option value="newstaff" ${changeFilter === "newstaff" ? "selected" : ""}>New staff</option>
-                 <option value="notes" ${changeFilter === "notes" ? "selected" : ""}>Found by account / account differs</option>
-               </select>`
+          filters
+            ? `<select id="mau-filter" class="border border-gray-300 rounded px-2 py-2 text-sm">${filters
+                .map(
+                  ([v, label]) =>
+                    `<option value="${v}" ${changeFilter === v ? "selected" : ""}>${label}</option>`,
+                )
+                .join("")}</select>`
             : ""
-        }`;
+        }
+        ${note ? `<span class="text-xs text-gray-500 basis-full">${note}</span>` : ""}`;
       $("mau-search").addEventListener("input", (e) => {
         search = e.target.value.trim().toLowerCase();
         page = 1;
         renderSubTab(true);
       });
-      if (withFilter) {
+      if (filters) {
         $("mau-filter").addEventListener("change", (e) => {
           changeFilter = e.target.value;
           page = 1;
@@ -838,6 +896,7 @@
       stops: [11, 20, 10, 7, 12, 11, 10, 9, 10],
       excluded: [13, 18, 10, 8, 11, 18, 22],
       issues: [16, 6, 14, 18, 46],
+      dss: [9, 15, 6, 8, 8, 7, 6, 7, 8, 8, 8, 10],
     };
 
     const headWrap = $("mau-thead-wrap");
@@ -883,7 +942,15 @@
     }
 
     function renderSubTab(keepTools) {
-      if (!keepTools) tools(subTab === "records");
+      if (!keepTools) {
+        if (subTab === "records") tools(RECORD_FILTERS);
+        else if (subTab === "dss")
+          tools(
+            DSS_FILTERS,
+            "Worked out the way Master File Update and the payroll calculation do it: consolidated pay from the CONSSDSA scale for the grade level and step in Personnel, DSS allowances for the grade, pension and NHF as a percentage of consolidated pay, and PAYE for staff marked Taxed. Allowances from the other sheets are paid on top and are not included.",
+          );
+        else tools(null);
+      }
 
       if (subTab === "records") {
         let rows = plan.records.filter((r) =>
@@ -961,7 +1028,9 @@
             const status =
               s.status === "loaded"
                 ? pill("Loaded", "ok")
-                : s.status === "skipped"
+                : s.status === "dss"
+                  ? pill("DSS salary \u2013 paid through payroll", "new")
+                  : s.status === "skipped"
                   ? pill("Skipped", "same")
                   : pill("Not loaded", "bad");
             return `<tr>
@@ -1084,6 +1153,57 @@
             </tr>`,
           ),
           "Nothing held back.",
+        );
+      } else if (subTab === "dss") {
+        let rows = plan.dss.rows.filter((r) =>
+          matches(r, ["emp", "name", "notes", "sources"]),
+        );
+        if (changeFilter === "check")
+          rows = rows.filter((r) => r.status !== "paid" || r.notes.length);
+        else if (changeFilter === "diff")
+          rows = rows.filter((r) => r.diff !== null && Math.abs(r.diff) >= 0.01);
+        else if (changeFilter)
+          rows = rows.filter((r) => r.status === changeFilter);
+        const amt = (r, v) =>
+          r.status === "paid" || r.status === "not_on_sheet" ? money(v) : "\u2014";
+        table(
+          [
+            ["Svc. No."],
+            ["Name"],
+            ["Grade / Step"],
+            ["Consolidated (BP303)", 1],
+            ["DSS Allowances (BT301)", 1],
+            ["Pension", 1],
+            ["NHF", 1],
+            ["PAYE", 1],
+            ["Net Pay", 1],
+            ["Sheet Amount", 1],
+            ["Difference", 1],
+            ["Status"],
+          ],
+          paged(rows).map((r) => {
+            const [label, tone] = DSS_STATUS[r.status] || [r.status, "same"];
+            const grade = r.gradelevel
+              ? `${esc(String(r.gradelevel).slice(0, 2))} / ${esc(r.step ?? (Number(String(r.gradelevel).slice(2)) || String(r.gradelevel).slice(2)))}`
+              : "\u2014";
+            return `<tr>
+              <td class="${TD} whitespace-nowrap">${esc(r.emp)}</td>
+              <td class="${TD}">${esc(r.name)}${r.exited ? pill("exited", "bad") : ""}
+                ${r.notes.map((n) => `<div class="text-xs text-yellow-700">${esc(n)}</div>`).join("")}
+                ${r.sources.length ? muted(r.sources.map(esc).join("<br>")) : ""}</td>
+              <td class="${TD}">${grade}</td>
+              <td class="${TDN}">${amt(r, r.bp)}</td>
+              <td class="${TDN}">${amt(r, r.bt)}</td>
+              <td class="${TDN}">${amt(r, r.pension)}</td>
+              <td class="${TDN}">${amt(r, r.nhf)}</td>
+              <td class="${TDN}">${amt(r, r.paye)}</td>
+              <td class="${TDN} font-semibold">${money(r.net)}</td>
+              <td class="${TDN}">${r.sheetAmount === null ? "\u2014" : money(r.sheetAmount)}</td>
+              <td class="${TDN}">${r.diff === null ? "\u2014" : signed(r.diff)}</td>
+              <td class="${TD}">${pill(label, tone)}</td>
+            </tr>`;
+          }),
+          "No one matches.",
         );
       } else if (subTab === "issues") {
         const rows = plan.issues.filter((r) =>
