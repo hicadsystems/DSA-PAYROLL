@@ -353,6 +353,8 @@
     let page = 1;
     let search = "";
     let changeFilter = "";
+    // payroll class chosen per sheet for staff not in Personnel
+    let sheetClasses = {};
 
     const esc = (v) =>
       v === null || v === undefined
@@ -395,6 +397,7 @@
 
     function resetUpload() {
       previewId = null;
+      sheetClasses = {};
       plan = null;
       $("mau-file").value = "";
       $("mau-analyse").disabled = true;
@@ -490,24 +493,34 @@
       stopMissing: $("mau-opt-stale").checked,
       includeConflicts: $("mau-opt-conflicts").checked,
       includeMismatches: $("mau-opt-mismatch").checked,
+      sheetClasses,
     });
+
+    async function refreshPlan() {
+      if (!previewId) return;
+      $("mau-commit").disabled = true;
+      $("mau-alerts")
+        .querySelectorAll("select")
+        .forEach((el) => (el.disabled = true));
+      try {
+        const body = await api(`${API}/preview/${previewId}/plan`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(options()),
+        });
+        plan = body.plan;
+        page = 1;
+      } catch (err) {
+        showError(err.message);
+      }
+      renderPlan();
+    }
+
     OPT_PAIRS.forEach(([a, b]) => {
       $(a).addEventListener("change", () => ($(b).checked = $(a).checked));
-      $(b).addEventListener("change", async () => {
+      $(b).addEventListener("change", () => {
         $(a).checked = $(b).checked;
-        if (!previewId) return;
-        try {
-          const body = await api(`${API}/preview/${previewId}/plan`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(options()),
-          });
-          plan = body.plan;
-          page = 1;
-          renderPlan();
-        } catch (err) {
-          showError(err.message);
-        }
+        refreshPlan();
       });
     });
 
@@ -521,7 +534,9 @@
       if (!file) return;
       const fd = new FormData();
       fd.append("file", file);
-      Object.entries(options()).forEach(([k, v]) => fd.append(k, String(v)));
+      Object.entries(options()).forEach(([k, v]) =>
+        fd.append(k, typeof v === "object" ? JSON.stringify(v) : String(v)),
+      );
 
       const btn = $("mau-analyse");
       btn.disabled = true;
@@ -579,6 +594,43 @@
             .join(", ")}</b>. Their payment types are not touched.`,
         );
       }
+      // staff Personnel cannot place in a class: show what was worked out and
+      // let the user choose the class for the sheet
+      for (const sh of plan.sheets) {
+        const p = sh.classPick;
+        if (!p) continue;
+        const chosen = (plan.allClasses || []).find((c) => c.code === p.chosen);
+        const guessed = (p.guessed || [])
+          .map((g) => `<b>${int(g.rows)}</b> as <b>${esc(g.className)}</b>`)
+          .join(" and ");
+        let text;
+        let tone = "warn";
+        if (chosen) {
+          text = `loaded as <b>${esc(chosen.name)}</b> (chosen here).`;
+        } else if (p.unplaced) {
+          tone = "bad";
+          text = `${guessed ? `${guessed} from their service numbers or ranks; ` : ""}<b>${int(p.unplaced)}</b> cannot be placed in a payroll class, so they are not loaded. Choose the class to load them.`;
+        } else {
+          text = `${guessed}, worked out from their service numbers or ranks. Check this is right.`;
+        }
+        const opts = [
+          `<option value="">Work it out</option>`,
+          ...(plan.allClasses || []).map(
+            (c) =>
+              `<option value="${esc(c.code)}" ${p.chosen === c.code ? "selected" : ""}>${esc(c.name)}</option>`,
+          ),
+        ].join("");
+        alerts += alert(
+          tone,
+          `<div class="flex flex-wrap items-center justify-between gap-2">
+             <span><b>${esc(sh.name)}</b>: ${int(p.rows)} ${p.rows === 1 ? "person is" : "staff are"} not in Personnel and the sheet has no Salary Group — ${text}</span>
+             <label class="flex items-center gap-2 whitespace-nowrap">Payroll class
+               <select data-sheet-class="${esc(sh.name)}" class="border border-gray-300 rounded px-2 py-1 text-sm bg-white text-gray-800">${opts}</select>
+             </label>
+           </div>`,
+        );
+      }
+
       const created = plan.newElements.filter((e) => e.create);
       if (created.length) {
         alerts += alert(
@@ -604,6 +656,16 @@
         );
       }
       $("mau-alerts").innerHTML = alerts;
+      $("mau-alerts")
+        .querySelectorAll("[data-sheet-class]")
+        .forEach((sel) =>
+          sel.addEventListener("change", () => {
+            const name = sel.dataset.sheetClass;
+            if (sel.value) sheetClasses[name] = sel.value;
+            else delete sheetClasses[name];
+            refreshPlan();
+          }),
+        );
 
       $("mau-tiles").innerHTML = [
         tile("Records on sheet", int(t.rows)),
@@ -901,7 +963,7 @@
                 ? pill("Loaded", "ok")
                 : s.status === "skipped"
                   ? pill("Skipped", "same")
-                  : pill("Error", "bad");
+                  : pill("Not loaded", "bad");
             return `<tr>
               <td class="${TD} font-semibold">${esc(s.name)}</td>
               <td class="${TD}">${status}${s.reason ? muted(esc(s.reason)) : ""}</td>
