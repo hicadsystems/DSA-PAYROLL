@@ -824,6 +824,345 @@ function resolvePerson(r, staff) {
 }
 
 // ---------------------------------------------------------------------------
+// DSS salaries (read-only check + pay preview)
+// ---------------------------------------------------------------------------
+// Since the DSS PAYE setup (config/sql/dss-paye-setup.sql) the DSS OROGUN SAL
+// and DSS ANNEX SALARIES sheets are skipped: DSS staff are paid through the
+// payroll itself, not from the amounts on the sheets. The upload still reads
+// those two sheets to check them against the payroll and to show what each
+// person will be paid, worked out the way Master File Update and the payroll
+// calculation do it:
+//   BP303 consolidated pay   CONSSDSA salary scale (py_salaryscale), step =
+//                            stored step + years since promotion, as in
+//                            py_updatepayroll_05; annual / 12
+//   BT301 DSS allowances     py_payperrank amount for the grade level
+//   PR310 pension, PR306 NHF their std % of BP303
+//   PAYE                     py_tax bands on (BP + BT - tax-free deductions)
+//                            x 12, / 12, for staff marked Taxed when Company
+//                            Profile > Independent Monthly Tax is on
+// Nothing here is written to the database.
+const DSS_SHEETS = new Set(["DSS OROGUN SAL", "DSS ANNEX SALARIES"]);
+const DSS_CODES = {
+  pay: "BP303",
+  allowance: "BT301",
+  pension: "PR310",
+  nhf: "PR306",
+};
+const DSS_STATUS_ORDER = [
+  "not_set_up",
+  "new",
+  "unmatched",
+  "not_on_sheet",
+  "paid",
+];
+
+const gradeKey = (g) => {
+  const s = String(g ?? "").trim();
+  return /^\d+$/.test(s) ? String(Number(s)) : s.toUpperCase();
+};
+
+async function previewDss(conn, masterDb, ctx) {
+  const { sheets, sheetMap, classes, staff, periods } = ctx;
+  const dssSheets = sheets.filter(
+    (s) => DSS_SHEETS.has(s.key) && !s.error && (sheetMap.get(s.key) || {}).skip,
+  );
+  if (!dssSheets.length) return null;
+
+  // the class the DSS sheets were mapped to (civilian), else the class that
+  // has the DSS consolidated pay element
+  let cls =
+    dssSheets
+      .flatMap((s) => Object.keys((sheetMap.get(s.key) || {}).byClass || {}))
+      .find((c) => classes[c]) || null;
+  if (!cls) {
+    for (const c of Object.values(classes)) {
+      const [r] = await conn.query(
+        `SELECT PaymentType FROM ${T(c.db, "py_elementtype")} WHERE PaymentType = ? LIMIT 1`,
+        [DSS_CODES.pay],
+      );
+      if (r.length) {
+        cls = c.code;
+        break;
+      }
+    }
+  }
+  if (!cls) return null;
+  const db = classes[cls].db;
+  const period = periods[cls];
+  // Master File Update steps people up by the year of the month after BT05
+  const stepYear = period.year + (period.month === 12 ? 1 : 0);
+  const codes = Object.values(DSS_CODES);
+
+  const [[sys]] = await conn.query(
+    `SELECT * FROM ${T(masterDb, "py_paysystem")} LIMIT 1`,
+  );
+  const taxOn = upper(colOf(sys || {}, "mthly_tax")) === "YES";
+  const scaleOn = upper(colOf(sys || {}, "salaryscale") ?? "Yes") === "YES";
+
+  const [els] = await conn.query(
+    `SELECT PaymentType, std, freetax, Status FROM ${T(db, "py_elementtype")} WHERE PaymentType IN (?)`,
+    [codes],
+  );
+  const el = new Map(els.map((e) => [upper(e.PaymentType), e]));
+  const active = (code) =>
+    el.has(code) && upper(el.get(code).Status) !== "INACTIVE";
+  const pct = (code) => Number((el.get(code) || {}).std) || 0;
+  const taxFree = (code) => (Number((el.get(code) || {}).freetax) || 0) > 0;
+
+  const [scaleRows] = await conn.query(
+    `SELECT * FROM ${T(masterDb, "py_salaryscale")} WHERE saltype = ?`,
+    [DSS_CODES.pay],
+  );
+  const scale = new Map(
+    scaleRows.map((r) => [
+      `${upper(colOf(r, "salcode"))}|${gradeKey(colOf(r, "grade"))}`,
+      r,
+    ]),
+  );
+  const [[rankRow]] = await conn.query(
+    `SELECT * FROM ${T(db, "py_payperrank")} WHERE one_type = ? LIMIT 1`,
+    [DSS_CODES.allowance],
+  );
+  const [taxRows] = await conn.query(`SELECT * FROM ${T(db, "py_tax")}`);
+  const bands = taxRows
+    .filter((b) => String(colOf(b, "INTER")).trim() !== "999")
+    .map((b) => ({
+      low: Number(colOf(b, "lowbound")) || 0,
+      top: Number(colOf(b, "cumval")) || 0,
+      perc: Number(colOf(b, "perc")) || 0,
+    }));
+
+  // who has which DSS element (an input this month, or in the master file)
+  const inputs = await loadInputs(conn, db, codes);
+  const pdBy = new Map(inputs.current.map((r) => [`${normId(r.emp)}|${r.type}`, r]));
+  const mpBy = new Map(inputs.master.map((r) => [`${normId(r.emp)}|${r.type}`, r]));
+  const has = (key, code) => {
+    const pd = pdBy.get(`${key}|${code}`);
+    if (pd) return upper(pd.mak1) !== "YES";
+    const mp = mpBy.get(`${key}|${code}`);
+    return !!mp && mp.totamtpayable > 0;
+  };
+  const setUpIds = new Map(); // key -> Empl_ID as stored
+  for (const r of [...inputs.current, ...inputs.master]) {
+    const key = normId(r.emp);
+    if (r.type === DSS_CODES.pay && has(key, DSS_CODES.pay)) setUpIds.set(key, r.emp);
+  }
+
+  // ---- people on the two sheets ----
+  const people = new Map();
+  for (const s of dssSheets) {
+    for (const r of s.rows) {
+      const who = resolvePerson(r, staff);
+      const emp = who.emp && !who.mismatch ? who.emp : null;
+      const key = emp
+        ? normId(emp.Empl_ID)
+        : r.svcValid
+          ? normId(r.svc)
+          : `ROW|${s.name}|${r.row}`;
+      let p = people.get(key);
+      if (!p) {
+        p = {
+          key,
+          emp: emp ? String(emp.Empl_ID).trim() : r.svc || "",
+          name: emp ? hrName(emp) : r.name,
+          rec: emp,
+          sheetAmount: 0,
+          sources: [],
+          problem: null,
+          svcValid: r.svcValid,
+        };
+        people.set(key, p);
+      }
+      p.sheetAmount = round2(p.sheetAmount + r.amount);
+      p.sources.push(`${s.name} row ${r.row}`);
+      if (!emp && !p.problem) {
+        p.problem = who.ambiguous
+          ? `Account ${r.account} belongs to more than one person in Personnel`
+          : who.mismatch
+            ? `Name and account differ from ${who.emp.Empl_ID} (${hrName(who.emp)}) in Personnel`
+            : !r.svcValid
+              ? "No usable service number, and the account number matches no one"
+              : null;
+      }
+    }
+  }
+  for (const [key, id] of setUpIds) {
+    if (people.has(key)) continue;
+    people.set(key, {
+      key,
+      emp: id,
+      name: (staff.byId.get(key) && hrName(staff.byId.get(key))) || "",
+      rec: staff.byId.get(key) || null,
+      sheetAmount: null,
+      sources: [],
+      problem: null,
+      notOnSheet: true,
+    });
+  }
+
+  // Personnel details Master File Update uses for the step and PAYE
+  const ids = [...people.values()].filter((p) => p.rec).map((p) => p.rec.Empl_ID);
+  const extra = new Map();
+  for (const part of chunk(ids)) {
+    const [rows] = await conn.query(
+      `SELECT * FROM ${T(masterDb, "hr_employees")} WHERE Empl_ID IN (?)`,
+      [part],
+    );
+    for (const r of rows) extra.set(normId(colOf(r, "Empl_ID")), r);
+  }
+
+  const project = (p) => {
+    const e = p.rec;
+    const x = extra.get(p.key) || {};
+    const notes = [];
+    const gl = String(e.gradelevel ?? "").trim();
+    const grade = gl.slice(0, 2);
+    let step = null;
+    let bp = 0;
+    if (has(p.key, DSS_CODES.pay) && active(DSS_CODES.pay)) {
+      const ss = scale.get(`${upper(e.gradetype)}|${gradeKey(grade)}`);
+      if (!scaleOn) notes.push("Salary scale is switched off in Company Profile, so BP303 is not filled");
+      else if (gl.length !== 4) notes.push(`Grade level "${gl}" is not in GGSS form, so BP303 is not filled`);
+      else if (!ss) notes.push(`No ${e.gradetype || "(blank)"} salary scale for grade ${grade}, so BP303 is not filled`);
+      else {
+        const dp = String(colOf(x, "datepmted") ?? "").trim();
+        const years =
+          String(colOf(x, "Location") ?? "").trim() === "103"
+            ? 0
+            : dp.length === 8
+              ? stepYear - (Number(dp.slice(0, 4)) || 0)
+              : 0;
+        const cap = colOf(ss, "step20") == null ? 20 : Number(colOf(ss, "step20"));
+        step = Math.min(cap, Math.max(1, (Number(gl.slice(2)) || 0) + years));
+        const amount =
+          Number.isInteger(step) && step >= 1 && step <= 20
+            ? colOf(ss, `step${step}`)
+            : colOf(ss, "step1");
+        bp = round2((Number(amount) || 0) / 12);
+      }
+    }
+    let bt = 0;
+    if (has(p.key, DSS_CODES.allowance) && active(DSS_CODES.allowance)) {
+      const n = Number(grade);
+      if (rankRow && /^\d{2}$/.test(grade) && n >= 1 && n <= 22 && gl < "2200")
+        bt = round2(Number(colOf(rankRow, `one_amount${grade}`)) || 0);
+    }
+    const share = (code) =>
+      bp && has(p.key, code) && active(code) ? round2((bp * pct(code)) / 100) : 0;
+    const pension = share(DSS_CODES.pension);
+    const nhf = share(DSS_CODES.nhf);
+
+    const taxed = ["YES", "Y"].includes(upper(colOf(x, "taxed")));
+    let paye = 0;
+    if (taxOn && taxed) {
+      const free = (taxFree(DSS_CODES.pension) ? pension : 0) + (taxFree(DSS_CODES.nhf) ? nhf : 0);
+      const taxable = Math.max(0, bp + bt - free);
+      if (taxable > 0)
+        paye = round2(
+          bands.reduce(
+            (a, b) => a + (Math.max(0, Math.min(taxable * 12, b.top) - b.low) * b.perc) / 100,
+            0,
+          ) / 12,
+        );
+    } else if (taxOn && (bp || bt)) {
+      notes.push("Not marked Taxed in Personnel, so no PAYE");
+    }
+    const missing = codes.filter((c) => !has(p.key, c));
+    if (missing.length && missing.length < codes.length)
+      notes.push(`No ${missing.join(", ")} input`);
+    return {
+      gradelevel: gl || null,
+      step,
+      bp,
+      bt,
+      pension,
+      nhf,
+      paye,
+      net: round2(bp + bt - pension - nhf - paye),
+      notes,
+    };
+  };
+
+  const rows = [];
+  for (const p of people.values()) {
+    let status;
+    let pay = { gradelevel: p.rec ? p.rec.gradelevel || null : null, step: null, bp: 0, bt: 0, pension: 0, nhf: 0, paye: 0, net: 0, notes: [] };
+    const notes = [];
+    if (!p.rec && p.notOnSheet) {
+      status = "not_on_sheet";
+      notes.push("Set up for DSS pay but not in Personnel");
+    } else if (!p.rec) {
+      status = p.problem || !p.svcValid ? "unmatched" : "new";
+      if (p.problem) notes.push(p.problem);
+      else notes.push("Add them to Personnel (CONSSDSA grade type), then set up DSS pay");
+    } else if (has(p.key, DSS_CODES.pay)) {
+      status = p.notOnSheet ? "not_on_sheet" : "paid";
+      pay = project(p);
+      if (p.notOnSheet) notes.push("Payroll will still pay them");
+    } else {
+      status = "not_set_up";
+      notes.push("Payroll pays them nothing: give them BP303, BT301, PR306 and PR310 in Payments/Deductions and mark them Taxed");
+    }
+    if (p.rec && String(p.rec.payrollclass) !== cls)
+      notes.push(`In ${classes[p.rec.payrollclass] ? classes[p.rec.payrollclass].name : `class ${p.rec.payrollclass || "—"}`} in Personnel, not ${classes[cls].name}`);
+    const exited = !!(p.rec && (p.rec.DateLeft || p.rec.exittype));
+    if (exited && (status === "paid" || status === "not_on_sheet"))
+      notes.push("Exit recorded in Personnel, but still set up for DSS pay");
+    rows.push({
+      emp: p.emp,
+      name: p.name,
+      status,
+      sources: p.sources,
+      sheetAmount: p.sheetAmount,
+      ...pay,
+      notes: [...notes, ...pay.notes],
+      diff: p.sheetAmount === null ? null : round2(pay.net - p.sheetAmount),
+      exited,
+    });
+  }
+  rows.sort(
+    (a, b) =>
+      DSS_STATUS_ORDER.indexOf(a.status) - DSS_STATUS_ORDER.indexOf(b.status) ||
+      Math.abs(b.diff || 0) - Math.abs(a.diff || 0) ||
+      String(a.emp).localeCompare(String(b.emp)),
+  );
+
+  const sum = (list, f) => round2(list.reduce((a, r) => a + (Number(r[f]) || 0), 0));
+  const count = (s) => rows.filter((r) => r.status === s).length;
+  const onSheet = rows.filter((r) => r.sheetAmount !== null);
+  const paid = rows.filter((r) => r.status === "paid" || r.status === "not_on_sheet");
+  return {
+    cls,
+    className: classes[cls].name,
+    sheets: dssSheets.map((s) => s.name),
+    period: { year: period.year, month: period.month },
+    taxOn,
+    scaleOn,
+    rows,
+    totals: {
+      onSheets: onSheet.length,
+      sheetAmount: sum(onSheet, "sheetAmount"),
+      netOnSheets: sum(onSheet, "net"),
+      diff: sum(onSheet, "diff"),
+      paid: count("paid"),
+      notSetUp: count("not_set_up"),
+      notInPersonnel: count("new"),
+      unmatched: count("unmatched"),
+      notOnSheet: count("not_on_sheet"),
+      netNotOnSheet: sum(rows.filter((r) => r.status === "not_on_sheet"), "net"),
+      staffPaid: paid.length,
+      bp: sum(paid, "bp"),
+      bt: sum(paid, "bt"),
+      pension: sum(paid, "pension"),
+      nhf: sum(paid, "nhf"),
+      paye: sum(paid, "paye"),
+      net: sum(paid, "net"),
+      withNotes: rows.filter((r) => r.notes.length).length,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // ANALYSE: everything that needs the database, done once per upload
 // ---------------------------------------------------------------------------
 // sheetClasses: { sheet name: class code } chosen on the preview for staff on
@@ -858,11 +1197,17 @@ async function analyse(buffer, fileName, sheetClasses = {}) {
         continue;
       }
       if (entry && entry.skip) {
+        const dss = DSS_SHEETS.has(s.key);
         sheetSummaries.push({
           name: s.name,
-          status: "skipped",
-          reason: "Marked as not loaded through this menu",
+          status: dss ? "dss" : "skipped",
+          reason: dss
+            ? "DSS salary, paid through payroll (consolidated pay BP303 + DSS allowances BT301, less pension, NHF and PAYE). The amounts here are not loaded; see the DSS Salary tab."
+            : "Skip is ticked for this sheet in Sheet Mapping",
           rows: s.rows.length,
+          amount: dss
+            ? round2(s.rows.reduce((a, r) => a + r.amount, 0))
+            : undefined,
         });
         continue;
       }
@@ -909,6 +1254,22 @@ async function analyse(buffer, fileName, sheetClasses = {}) {
         if (m) maxPt3 = Math.max(maxPt3, 300 + Number(m[1]));
       }
       periods[cls.code] = await loadPeriod(conn, cls.db);
+    }
+
+    // DSS salaries: checked and previewed, never loaded. A problem here must
+    // not stop the allowances from loading.
+    let dss = null;
+    try {
+      dss = await previewDss(conn, masterDb, {
+        sheets,
+        sheetMap,
+        classes,
+        staff,
+        periods,
+      });
+    } catch (err) {
+      console.error("Monthly allowance: DSS salary preview failed:", err);
+      dss = { error: err.message };
     }
 
     const classByName = (group) => {
@@ -1524,6 +1885,7 @@ async function analyse(buffer, fileName, sheetClasses = {}) {
       newEmployees,
       items: [...items.values()],
       sheetClasses: chosenClasses,
+      dss,
       allClasses: Object.values(classes).map(({ code, name }) => ({
         code,
         name,
@@ -1798,6 +2160,7 @@ function finalise(analysis, rawOptions = {}) {
     sheets: analysis.sheets,
     missingSheets,
     allClasses: analysis.allClasses || [],
+    dss: analysis.dss || null,
     sheetClasses: analysis.sheetClasses || {},
     newElements: elementsToCreate.map(
       ({ code, cls, className, desc, sheetName, create }) => ({
@@ -2227,7 +2590,7 @@ async function commit(previewId, userId, userName, options = {}) {
         if (s.status === "loaded") {
           for (const b of Object.values(s.byClass || {}))
             loadedPairs.push([sheetKey(s.name), b.cls]);
-        } else if (s.status === "skipped") {
+        } else if (s.status === "skipped" || s.status === "dss") {
           skippedKeys.push(sheetKey(s.name));
         }
       }
