@@ -81,6 +81,7 @@ Use **Generate Report** to review variation records and **View Payments/Deductio
 - Month-end clears Payments/Deductions, so a variation is paid for that month only. Upload the workbook every month before processing: if an amount still differs it is recorded again; if it is back to the input amount nothing is recorded. In a month with no upload, staff are paid input ÷ 12 and nobody is stopped.
 - With **Stop payments for staff not on this sheet** ticked, anyone who has an input for the payment types in the file but is not on the sheet has that input stopped (Delete Marker = Yes), so they are not paid for it.
 - The first upload after this change replaces the old monthly (T, tenor 1) entries with annual inputs.
+- A new sheet gets its own payment type (the next free PT3XX code). Staff who are not in Personnel are placed in Military or Civilian from the sheet's Salary Group column; if there is none, from how their service number (or rank) looks compared with staff already in Personnel. The preview says which class was used for each such sheet, and the **Payroll class** box there lets you choose it instead. A sheet whose staff cannot be placed is shown as **Not loaded** until a class is chosen.
 
 Check the preview (New inputs, Variations, Not on Sheet, Held Back and Problems) before selecting **Load into Payments/Deductions**. The most recent upload can be undone from **Upload History** until payroll processing starts (when Data Input closes).
 

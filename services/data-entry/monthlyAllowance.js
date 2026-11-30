@@ -704,6 +704,60 @@ function normAcct(v) {
 
 const hrName = (e) => [e.Surname, e.OtherName].filter(Boolean).join(" ");
 
+// ---------------------------------------------------------------------------
+// payroll class for staff not in Personnel
+// ---------------------------------------------------------------------------
+// Military and civilian service numbers are written differently
+// ("96NA/42/4428", "N/19433" vs "DSA/CIV/0175"), so the class of a new
+// person can be read from how Personnel's numbers look in each class.
+// "96NA/42/4428" -> "#NA/#/#"
+const svcShape = (svc) =>
+  upper(svc)
+    .replace(/\s+/g, "")
+    .replace(/\d+/g, "#");
+// first run of letters: "96NA/42/4428" -> "NA", "N/19433" -> "N"
+const svcLetters = (svc) => (upper(svc).match(/[A-Z]+/) || [null])[0];
+const rankKey = (v) =>
+  upper(v)
+    .replace(/[.\s]+/g, " ")
+    .trim();
+
+function addHint(map, key, cls) {
+  if (!key || !cls) return;
+  if (!map.has(key)) map.set(key, new Map());
+  const m = map.get(key);
+  m.set(cls, (m.get(cls) || 0) + 1);
+}
+
+// the class nearly everyone with this key is in (null when mixed or rare)
+function dominantClass(map, key, classes) {
+  const m = key ? map.get(key) : null;
+  if (!m) return null;
+  let total = 0;
+  let best = null;
+  let bestN = 0;
+  for (const [cls, n] of m) {
+    if (!classes[cls]) continue;
+    total += n;
+    if (n > bestN) {
+      best = cls;
+      bestN = n;
+    }
+  }
+  return best && bestN >= 3 && bestN / total >= 0.9 ? best : null;
+}
+
+function guessClass(r, hints, classes) {
+  if (r.svcValid) {
+    const c =
+      dominantClass(hints.shape, svcShape(r.svc), classes) ||
+      dominantClass(hints.letters, svcLetters(r.svc), classes);
+    if (c) return { cls: c, how: "service number" };
+  }
+  const c = dominantClass(hints.rank, rankKey(r.rank), classes);
+  return c ? { cls: c, how: "rank" } : null;
+}
+
 // All personnel, indexed by service number and by account number.
 async function loadEmployees(conn, masterDb) {
   const [rows] = await conn.query(
@@ -713,6 +767,7 @@ async function loadEmployees(conn, masterDb) {
   );
   const byId = new Map();
   const byAcct = new Map();
+  const hints = { shape: new Map(), letters: new Map(), rank: new Map() };
   for (const r of rows) {
     byId.set(normId(r.Empl_ID), r);
     const a = normAcct(r.BankACNumber);
@@ -720,8 +775,12 @@ async function loadEmployees(conn, masterDb) {
       if (!byAcct.has(a)) byAcct.set(a, []);
       byAcct.get(a).push(r);
     }
+    const cls = r.payrollclass ? String(r.payrollclass) : null;
+    addHint(hints.shape, svcShape(r.Empl_ID), cls);
+    addHint(hints.letters, svcLetters(r.Empl_ID), cls);
+    addHint(hints.rank, rankKey(r.Title), cls);
   }
-  return { byId, byAcct };
+  return { byId, byAcct, hints };
 }
 
 // Work out who a sheet row is really for.
@@ -767,7 +826,9 @@ function resolvePerson(r, staff) {
 // ---------------------------------------------------------------------------
 // ANALYSE: everything that needs the database, done once per upload
 // ---------------------------------------------------------------------------
-async function analyse(buffer, fileName) {
+// sheetClasses: { sheet name: class code } chosen on the preview for staff on
+// that sheet who are not in Personnel and have no Salary Group
+async function analyse(buffer, fileName, sheetClasses = {}) {
   const masterDb = pool.getMasterDb();
   const conn = await pool.getConnection();
   try {
@@ -776,6 +837,10 @@ async function analyse(buffer, fileName) {
     const classes = await loadClasses(conn, masterDb);
     if (Object.keys(classes).length === 0) {
       throw new Error("No active payroll classes found in py_payrollclass");
+    }
+    const chosenClasses = {};
+    for (const [k, v] of Object.entries(sheetClasses || {})) {
+      if (v && classes[String(v)]) chosenClasses[sheetKey(k)] = String(v);
     }
     const sheetMap = await loadSheetMap(conn, masterDb);
     const sheets = parseWorkbook(buffer);
@@ -876,6 +941,23 @@ async function analyse(buffer, fileName) {
         (Object.keys(entry.byClass).length === 1
           ? Object.keys(entry.byClass)[0]
           : null);
+      const chosen = chosenClasses[s.key] || null;
+
+      // rows Personnel / Salary Group cannot place: work the class out from
+      // the service number (or rank); the sheet's majority covers the rest
+      const ownClass = (r) =>
+        (r.emp && classes[String(r.emp.payrollclass)]
+          ? String(r.emp.payrollclass)
+          : null) || classByName(r.group);
+      const guesses = new Map();
+      let fallbackRows = 0;
+      for (const r of s.rows) {
+        if (r.ambiguous || (!r.emp && !r.svcValid) || ownClass(r)) continue;
+        fallbackRows++;
+        const g = guessClass(r, staff.hints, classes);
+        if (g) guesses.set(r, g);
+      }
+      const sheetGuess = mode([...guesses.values()].map((g) => g.cls));
 
       const summary = {
         name: s.name,
@@ -885,6 +967,7 @@ async function analyse(buffer, fileName) {
         byClass: {},
       };
       sheetSummaries.push(summary);
+      const pick = { rows: fallbackRows, chosen, guessed: {}, unplaced: 0 };
 
       for (const r of s.rows) {
         if (r.ambiguous) {
@@ -913,15 +996,25 @@ async function analyse(buffer, fileName) {
           });
           continue;
         }
-        const emp = r.emp;
-        let cls =
-          emp && classes[String(emp.payrollclass)]
-            ? String(emp.payrollclass)
-            : null;
-        if (!cls) cls = classByName(r.group);
-        if (!cls && /^RTD$/i.test(r.group || "")) cls = sheetClass;
+        let cls = ownClass(r);
+        let classNote = null;
+        if (!cls && chosen) {
+          cls = chosen;
+          classNote = "chosen on the upload preview";
+        }
         if (!cls) cls = sheetClass;
+        if (!cls && guesses.has(r)) {
+          cls = guesses.get(r).cls;
+          classNote = `worked out from the ${guesses.get(r).how}`;
+        }
+        if (!cls && sheetGuess) {
+          cls = sheetGuess;
+          classNote = "taken from the other staff on this sheet";
+        }
+        if (classNote && !chosen)
+          pick.guessed[cls] = (pick.guessed[cls] || 0) + 1;
         if (!cls || !classes[cls]) {
+          pick.unplaced++;
           issues.push({
             sheet: s.name,
             row: r.row,
@@ -929,10 +1022,11 @@ async function analyse(buffer, fileName) {
             name: r.name,
             type: "no_class",
             message:
-              "Cannot tell whether this person is Military or Civilian (not in personnel records and no Salary Group)",
+              "Cannot tell whether this person is Military or Civilian (not in personnel records, no Salary Group, and the service number does not match a class). Choose the class for this sheet on the preview.",
           });
           continue;
         }
+        r.classNote = classNote;
 
         const code = entry.byClass[cls] || null;
         if (!code) pendingElements.set(`${s.key}|${cls}`, { sheet: s, cls });
@@ -952,6 +1046,28 @@ async function analyse(buffer, fileName) {
         summary.byClass[cls].amount = round2(
           summary.byClass[cls].amount + r.amount,
         );
+      }
+
+      const total = s.rows.length;
+      if (!total) {
+        summary.status = "error";
+        summary.reason = "No rows with an amount";
+      } else if (!summary.rows) {
+        summary.status = "error";
+        summary.reason = `None of the ${total} rows could be loaded — see Problems`;
+      } else if (summary.rows < total) {
+        summary.reason = `${total - summary.rows} of ${total} rows not loaded — see Problems`;
+      }
+      // offer a class choice where staff could not be placed from Personnel
+      if (fallbackRows && (!sheetClass || chosen)) {
+        summary.classPick = {
+          ...pick,
+          guessed: Object.entries(pick.guessed).map(([cls, rows]) => ({
+            cls,
+            className: classes[cls].name,
+            rows,
+          })),
+        };
       }
     }
 
@@ -1206,6 +1322,10 @@ async function analyse(buffer, fileName) {
         if (best.bankCode && !bank)
           warnings.push(`Bank code ${best.bankCode} not found in Bank Details`);
         if (!best.account) warnings.push("No account number on the sheet");
+        if (best.classNote)
+          warnings.push(
+            `Payroll class ${classes[cls].name} ${best.classNote} — check it`,
+          );
         const owners = rows.flatMap((r) => r.accountOwners || []);
         if (owners.length) {
           warnings.push(
@@ -1322,6 +1442,10 @@ async function analyse(buffer, fileName) {
           `Found by account no. — sheet had "${r.svc || "blank"}" (${r.sheet} row ${r.row})`,
         );
       }
+      if (r.classNote) {
+        const note = `Not in Personnel — ${classes[r.cls].name} ${r.classNote}`;
+        if (!it.notes.includes(note)) it.notes.push(note);
+      }
       if (r.accountDiffers) {
         it.notes.push(
           `Account on sheet (${r.account}) differs from Personnel (${r.emp.BankACNumber || "none"}) — paid to Personnel account`,
@@ -1399,6 +1523,11 @@ async function analyse(buffer, fileName) {
       newElements,
       newEmployees,
       items: [...items.values()],
+      sheetClasses: chosenClasses,
+      allClasses: Object.values(classes).map(({ code, name }) => ({
+        code,
+        name,
+      })),
       current,
       master,
       names,
@@ -1668,6 +1797,8 @@ function finalise(analysis, rawOptions = {}) {
     classes: Object.values(perClass),
     sheets: analysis.sheets,
     missingSheets,
+    allClasses: analysis.allClasses || [],
+    sheetClasses: analysis.sheetClasses || {},
     newElements: elementsToCreate.map(
       ({ code, cls, className, desc, sheetName, create }) => ({
         code,
@@ -1768,12 +1899,41 @@ function sweepPreviews() {
     if (now - p.analysis.createdAt > PREVIEW_TTL_MS) previews.delete(id);
 }
 
-async function createPreview(buffer, fileName, userId, options) {
+// { sheet: class } with sheet names normalised and blanks dropped
+function normSheetClasses(v) {
+  const out = {};
+  for (const [k, c] of Object.entries(v || {})) {
+    if (c !== null && c !== undefined && String(c).trim() !== "")
+      out[sheetKey(k)] = String(c).trim();
+  }
+  return out;
+}
+
+const sameSheetClasses = (a, b) => {
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
+};
+
+async function createPreview(buffer, fileName, userId, options = {}) {
   sweepPreviews();
-  const analysis = await analyse(buffer, fileName);
+  const analysis = await analyse(
+    buffer,
+    fileName,
+    normSheetClasses(options.sheetClasses),
+  );
   const id = crypto.randomUUID();
-  previews.set(id, { analysis, userId: String(userId) });
+  // the workbook is kept so a class chosen on the preview can be applied
+  previews.set(id, { analysis, buffer, userId: String(userId) });
   return { previewId: id, plan: publicPlan(finalise(analysis, options)) };
+}
+
+// a different class choice changes who is created where and which payment
+// types are needed, so the workbook is analysed again
+async function applySheetClasses(p, sheetClasses) {
+  if (sheetClasses === undefined) return;
+  const want = normSheetClasses(sheetClasses);
+  if (sameSheetClasses(want, p.analysis.sheetClasses || {})) return;
+  p.analysis = await analyse(p.buffer, p.analysis.fileName, want);
 }
 
 function getPreview(id, userId) {
@@ -1791,8 +1951,9 @@ function getPreview(id, userId) {
   return p;
 }
 
-function replan(id, userId, options) {
+async function replan(id, userId, options = {}) {
   const p = getPreview(id, userId);
+  await applySheetClasses(p, options.sheetClasses);
   return publicPlan(finalise(p.analysis, options));
 }
 
@@ -1822,8 +1983,10 @@ async function backupRows(conn, masterDb, batchName, db, kind, rows, keyFn) {
   }
 }
 
-async function commit(previewId, userId, userName, options) {
-  const { analysis } = getPreview(previewId, userId);
+async function commit(previewId, userId, userName, options = {}) {
+  const preview = getPreview(previewId, userId);
+  await applySheetClasses(preview, options.sheetClasses);
+  const { analysis } = preview;
   let plan = finalise(analysis, options);
   if (plan.blockers.length)
     throw Object.assign(new Error(plan.blockers.join(" ")), { status: 409 });

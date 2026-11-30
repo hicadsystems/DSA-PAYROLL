@@ -18,7 +18,20 @@ const upload = multer({
   },
 });
 
+// multipart forms send objects as JSON text
+const jsonField = (v) => {
+  if (v === undefined || v === null || v === "") return undefined;
+  if (typeof v === "object") return v;
+  try {
+    return JSON.parse(v);
+  } catch (_) {
+    return undefined;
+  }
+};
+
 const readOptions = (src = {}) => ({
+  // { sheet name: payroll class } for staff not in Personnel
+  sheetClasses: jsonField(src.sheetClasses),
   // removeStale is the name older pages send
   stopMissing: src.stopMissing !== undefined ? src.stopMissing : src.removeStale,
   includeConflicts: src.includeConflicts,
@@ -53,7 +66,7 @@ router.post("/preview", verifyToken, upload.single("file"), async (req, res) => 
 // 2. Re-plan the same upload with different options
 router.post("/preview/:id/plan", verifyToken, async (req, res) => {
   try {
-    const plan = service.replan(req.params.id, req.user_id, readOptions(req.body));
+    const plan = await service.replan(req.params.id, req.user_id, readOptions(req.body));
     res.json({ success: true, previewId: req.params.id, plan });
   } catch (error) {
     fail(res, error, "Could not refresh the preview");
