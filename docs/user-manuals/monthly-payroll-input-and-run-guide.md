@@ -72,6 +72,17 @@ Use **Generate Report** to review variation records and **View Payments/Deductio
 
 **Batch upload limitation:** the current application does not provide a batch-upload control or batch-upload endpoint for **Variation to Payments/Deductions**. Do not prepare or upload a variation file through the Payded batch uploader: the Payded batch template creates regular `py_payded` records and does not populate the variation action field. Enter variations individually until a variation batch-upload function is added and authorized.
 
+### Monthly Allowance Upload (DSA workbook)
+
+**Data Input > Monthly Allowance Upload** keeps the allowances on the DSA workbook in line with Payments/Deductions without reloading them every month:
+
+- A person and payment type with no input yet is loaded once as a **Permanent (P)** input of the sheet's monthly amount **× 12**. The payroll calculation pays 1/12 of it every month.
+- When the workbook is uploaded again, each amount is compared with that input. If it differs, the difference (sheet amount − input ÷ 12) is recorded on the input as a **variation** (Add or Deduct) and added to that month's pay; the annual input itself is not changed. When the amount goes back to the input amount, the variation is cleared. Amounts that match are left alone.
+- With **Stop payments for staff not on this sheet** ticked, anyone who has an input for the payment types in the file but is not on the sheet has that input stopped (Delete Marker = Yes), so they are not paid for it.
+- The first upload after this change replaces the old monthly (T, tenor 1) entries with annual inputs.
+
+Check the preview (New inputs, Variations, Not on Sheet, Held Back and Problems) before selecting **Load into Payments/Deductions**. The most recent upload can be undone from **Upload History** until payroll processing starts (when Data Input closes).
+
 ### Other input types
 
 - For a payment that is specifically a one-off, use **Administration > Irregular One-Off Payments > Individual One-Off Payment Input**. Select the employee, payment description, and amount, then submit and confirm. See [Individual One-Off Payment Input](../../public/sections/individual-payment-input.html).

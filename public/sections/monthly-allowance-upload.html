@@ -39,12 +39,19 @@
         <div class="mb-6">
           <h4 class="font-semibold text-blue-700 mb-2">Please Note:</h4>
           <ul class="list-disc list-inside text-gray-700 text-sm space-y-1">
-            <li>Upload this month's DSA workbook as received.</li>
+            <li>Upload the DSA workbook as received.</li>
             <li>
-              Every row is loaded as
-              <span class="font-semibold">Temporary (T)</span>, tenor
-              <span class="font-semibold">1</span>, at the monthly amount on the
-              sheet.
+              Staff and allowances not yet on file are loaded once as a
+              <span class="font-semibold">Permanent (P)</span> input of the
+              monthly amount <span class="font-semibold">&times; 12</span>.
+              Payroll pays 1/12 of it every month, so the file does not have
+              to be reloaded each month.
+            </li>
+            <li>
+              Where a sheet amount differs from the input, the difference is
+              recorded as a <span class="font-semibold">variation</span>
+              (Add/Deduct) on that input and added to the month's pay. The
+              annual input is not changed.
             </li>
             <li>
               Nothing is saved until you check the results and click Load.
@@ -75,9 +82,10 @@
             <label class="flex items-start gap-2 cursor-pointer">
               <input type="checkbox" id="mau-opt-stale" class="mt-1" checked />
               <span>
-                Stop payments for staff not on this month's sheet
+                Stop payments for staff not on this sheet
                 <span class="block text-xs text-gray-500">
-                  Removes their entries for the payment types in this file.
+                  Marks their input for the payment types in this file as
+                  stopped, so payroll pays them nothing for it.
                 </span>
               </span>
             </label>
@@ -159,14 +167,13 @@
               <th class="border px-4 py-2 text-left">Payroll Class</th>
               <th class="border px-4 py-2 text-center">Period</th>
               <th class="border px-4 py-2 text-left">Payment Types</th>
-              <th class="border px-4 py-2 text-right">Records</th>
-              <th class="border px-4 py-2 text-right">Amount</th>
-              <th class="border px-4 py-2 text-right">New vs Last Month</th>
-              <th class="border px-4 py-2 text-right">Changed</th>
-              <th class="border px-4 py-2 text-right">Same</th>
+              <th class="border px-4 py-2 text-right">On Sheet</th>
+              <th class="border px-4 py-2 text-right">Monthly Amount</th>
+              <th class="border px-4 py-2 text-right">New Inputs (&times;12)</th>
+              <th class="border px-4 py-2 text-right">Variations</th>
+              <th class="border px-4 py-2 text-right">No Change</th>
               <th class="border px-4 py-2 text-right">Not on Sheet</th>
-              <th class="border px-4 py-2 text-right">Replaced</th>
-              <th class="border px-4 py-2 text-right">Removed</th>
+              <th class="border px-4 py-2 text-right">Entries Written</th>
             </tr>
           </thead>
           <tbody id="mau-class-body" class="text-sm"></tbody>
@@ -181,14 +188,14 @@
           <table
             id="mau-thead"
             class="min-w-full border-collapse"
-            style="table-layout: fixed; width: 100%; min-width: 960px"
+            style="table-layout: fixed; width: 100%; min-width: 1180px"
           ></table>
         </div>
         <div id="mau-tbody-wrap" class="max-h-96 overflow-auto">
           <table
             id="mau-tbody"
             class="min-w-full border-collapse"
-            style="table-layout: fixed; width: 100%; min-width: 960px"
+            style="table-layout: fixed; width: 100%; min-width: 1180px"
           ></table>
         </div>
       </div>
@@ -317,6 +324,17 @@
       bad: "bg-red-100 text-red-800",
       ok: "bg-green-100 text-green-800",
     };
+    // record status -> [label, pill colour]
+    const STATUS = {
+      new: ["New input (×12)", "new"],
+      variation: ["Variation", "changed"],
+      updated: ["Variation changed", "changed"],
+      cleared: ["Variation cleared", "ok"],
+      carried: ["Variation already recorded", "same"],
+      same: ["No change", "same"],
+    };
+    const signed = (n) =>
+      !n ? "—" : `${n > 0 ? "+" : "−"}${money(Math.abs(n))}`;
     const ALERT = {
       bad: "bg-red-50 border border-red-200 text-red-800",
       warn: "bg-yellow-50 border border-yellow-200 text-yellow-800",
@@ -464,7 +482,7 @@
       ["mau-opt-mismatch", "mau-opt-mismatch-2"],
     ];
     const options = () => ({
-      removeStale: $("mau-opt-stale").checked,
+      stopMissing: $("mau-opt-stale").checked,
       includeConflicts: $("mau-opt-conflicts").checked,
       includeMismatches: $("mau-opt-mismatch").checked,
     });
@@ -568,15 +586,39 @@
             .join(", ")}.`,
         );
       }
+      if (t.replacedMonthly) {
+        alerts += alert(
+          "warn",
+          `<b>${int(t.replacedMonthly)}</b> monthly (T, tenor 1) entries from earlier uploads will be replaced by annual inputs (amount &times; 12). This happens once; later uploads only record changes.`,
+        );
+      }
+      if (!plan.blockers.length && !t.writes) {
+        alerts += alert(
+          "ok",
+          "Every amount on this file already matches the inputs on file. Nothing needs to be loaded.",
+        );
+      }
       $("mau-alerts").innerHTML = alerts;
 
       $("mau-tiles").innerHTML = [
-        tile("Records to load", int(t.rows)),
-        tile("Amount this month", money(t.amount)),
+        tile("Records on sheet", int(t.rows)),
+        tile("Monthly amount on sheet", money(t.amount)),
         tile(
-          "Found by account no.",
-          int(t.matchedByAccount),
-          t.matchedByAccount ? "warn" : "",
+          "New inputs (×12)",
+          int(t.newInputs),
+          t.newInputs ? "warn" : "",
+        ),
+        tile(
+          "Variations to record",
+          int(t.variations + t.cleared),
+          t.variations + t.cleared ? "warn" : "",
+        ),
+        tile("Net variation this month", signed(t.netVariation)),
+        tile("Unchanged (nothing to write)", int(t.same + t.carried)),
+        tile(
+          plan.options.stopMissing ? "Stopped (not on sheet)" : "Not on sheet (kept)",
+          int(t.notOnSheet),
+          t.notOnSheet ? "warn" : "",
         ),
         tile(
           "New staff to create",
@@ -588,7 +630,11 @@
           int(t.newElements),
           t.newElements ? "warn" : "",
         ),
-        tile("Entries removed", int(t.removed), t.removed ? "warn" : ""),
+        tile(
+          "Found by account no.",
+          int(t.matchedByAccount),
+          t.matchedByAccount ? "warn" : "",
+        ),
         tile("Held back", int(t.excluded), t.excluded ? "bad" : ""),
         tile(
           "Rows with problems",
@@ -606,16 +652,19 @@
               <td class="${TD}">${c.codes.map(esc).join(", ")}</td>
               <td class="${TDN}">${int(c.rows)}</td>
               <td class="${TDN}">${money(c.amount)}</td>
-              <td class="${TDN}">${int(c.changes.new)}</td>
-              <td class="${TDN}">${int(c.changes.changed)}</td>
-              <td class="${TDN}">${int(c.changes.same)}</td>
-              <td class="${TDN}">${int(c.changes.dropped)}</td>
-              <td class="${TDN}">${int(c.replaced)}</td>
-              <td class="${TDN}">${int(c.removed)}</td>
+              <td class="${TDN}">${int(c.counts.new)}</td>
+              <td class="${TDN}">${int(c.counts.variation + c.counts.updated + c.counts.cleared)}${
+                c.counts.carried ? muted(`+${int(c.counts.carried)} already recorded`) : ""
+              }</td>
+              <td class="${TDN}">${int(c.counts.same)}</td>
+              <td class="${TDN}">${int(c.notOnSheet)}${
+                c.notOnSheet ? muted(plan.options.stopMissing ? "stopped" : "kept") : ""
+              }</td>
+              <td class="${TDN}">${int(c.writes)}</td>
             </tr>`,
           )
           .join("") ||
-        `<tr><td colspan="11" class="border px-4 py-2 text-center text-gray-500">Nothing to load.</td></tr>`;
+        `<tr><td colspan="10" class="border px-4 py-2 text-center text-gray-500">Nothing to load.</td></tr>`;
 
       $("mau-commit").disabled = !plan.canCommit;
       renderSubTabs();
@@ -626,7 +675,7 @@
       ["sheets", "Sheets", () => plan.sheets.length],
       ["employees", "New Staff", () => plan.newEmployees.length],
       ["elements", "New Payment Types", () => plan.newElements.length],
-      ["removals", "Removed", () => plan.removals.length],
+      ["stops", "Not on Sheet", () => plan.stops.length],
       ["excluded", "Held Back", () => plan.excluded.length],
       ["issues", "Problems", () => plan.issues.length],
     ];
@@ -658,9 +707,11 @@
           withFilter
             ? `<select id="mau-filter" class="border border-gray-300 rounded px-2 py-2 text-sm">
                  <option value="">All records</option>
-                 <option value="new" ${changeFilter === "new" ? "selected" : ""}>New vs last month</option>
-                 <option value="changed" ${changeFilter === "changed" ? "selected" : ""}>Changed</option>
-                 <option value="same" ${changeFilter === "same" ? "selected" : ""}>Same</option>
+                 <option value="write" ${changeFilter === "write" ? "selected" : ""}>Will be written</option>
+                 <option value="new" ${changeFilter === "new" ? "selected" : ""}>New inputs (×12)</option>
+                 <option value="var" ${changeFilter === "var" ? "selected" : ""}>Variations</option>
+                 <option value="cleared" ${changeFilter === "cleared" ? "selected" : ""}>Variation cleared</option>
+                 <option value="same" ${changeFilter === "same" ? "selected" : ""}>Unchanged (nothing to write)</option>
                  <option value="newstaff" ${changeFilter === "newstaff" ? "selected" : ""}>New staff</option>
                  <option value="notes" ${changeFilter === "notes" ? "selected" : ""}>Found by account / account differs</option>
                </select>`
@@ -713,11 +764,11 @@
 
     // column widths (%) per sub-tab; header and body tables use the same ones
     const COL_WIDTHS = {
-      records: [11, 22, 9, 7, 11, 11, 8, 21],
+      records: [9, 15, 9, 6, 9, 8, 8, 10, 8, 10, 8],
       sheets: [20, 18, 32, 12, 18],
       employees: [13, 20, 10, 14, 12, 9, 12, 10],
       elements: [10, 30, 15, 20, 25],
-      removals: [16, 14, 10, 16, 10, 10, 24],
+      stops: [11, 20, 10, 7, 12, 11, 10, 9, 10],
       excluded: [13, 18, 10, 8, 11, 18, 22],
       issues: [16, 6, 14, 18, 46],
     };
@@ -775,22 +826,39 @@
           rows = rows.filter((r) => r.newEmployee);
         else if (changeFilter === "notes")
           rows = rows.filter((r) => r.notes && r.notes.length);
+        else if (changeFilter === "write") rows = rows.filter((r) => r.write);
+        else if (changeFilter === "var")
+          rows = rows.filter((r) => r.variation !== 0);
+        else if (changeFilter === "same") rows = rows.filter((r) => !r.write);
         else if (changeFilter)
-          rows = rows.filter((r) => r.change === changeFilter);
-        const label = { new: "New", changed: "Changed", same: "Same" };
+          rows = rows.filter((r) => r.status === changeFilter);
         table(
           [
             ["Svc. No."],
             ["Name"],
             ["Class"],
             ["Type"],
-            ["Amount", 1],
-            ["Last Month", 1],
-            ["Change"],
+            ["Sheet Amount", 1],
+            ["Input / 12", 1],
+            ["Variation", 1],
+            ["Annual Input", 1],
+            ["Last Month Paid", 1],
+            ["Status"],
             ["From"],
           ],
-          paged(rows).map(
-            (r) => `<tr>
+          paged(rows).map((r) => {
+            const [label, tone] = STATUS[r.status] || [r.status, "same"];
+            const was =
+              r.prevVariation && r.status !== "carried"
+                ? muted(`was ${signed(r.prevVariation)}`)
+                : "";
+            const inputNote =
+              r.status === "new" && r.inputKind === "monthly"
+                ? muted("replaces monthly T entry")
+                : r.status === "new" && r.inputKind === "stopped"
+                  ? muted("restarts a stopped input")
+                  : "";
+            return `<tr>
               <td class="${TD} whitespace-nowrap">${esc(r.emp)}</td>
               <td class="${TD}">${esc(r.name)}
                 ${r.newEmployee ? pill("new staff", "new") : ""}
@@ -800,11 +868,14 @@
               <td class="${TD}">${esc(r.className)}</td>
               <td class="${TD}">${esc(r.code)}</td>
               <td class="${TDN}">${money(r.amount)}</td>
+              <td class="${TDN}">${r.inputMonthly === null ? "—" : money(r.inputMonthly)}</td>
+              <td class="${TDN}">${signed(r.variation)}${was}</td>
+              <td class="${TDN}">${money(r.annual)}${inputNote}</td>
               <td class="${TDN}">${r.prev === null ? "—" : money(r.prev)}</td>
-              <td class="${TD}">${pill(label[r.change], r.change)}</td>
+              <td class="${TD}">${pill(label, tone)}${r.write ? "" : muted("nothing to write")}</td>
               <td class="${TD}">${muted(r.sources.map(esc).join("<br>"))}</td>
-            </tr>`,
-          ),
+            </tr>`;
+          }),
           "No records match.",
         );
       } else if (subTab === "sheets") {
@@ -880,34 +951,45 @@
           "No new sheets this month.",
         );
         $("mau-pager").innerHTML = "";
-      } else if (subTab === "removals") {
-        const rows = plan.removals.filter((r) =>
-          matches(r, ["emp", "type", "className"]),
+      } else if (subTab === "stops") {
+        const rows = plan.stops.filter((r) =>
+          matches(r, ["emp", "name", "type", "className"]),
         );
+        const on = plan.options.stopMissing;
         table(
           [
             ["Svc. No."],
+            ["Name"],
             ["Class"],
             ["Type"],
-            ["Current Amount", 1],
+            ["Annual Input", 1],
+            ["Monthly", 1],
+            ["Last Month Paid", 1],
             ["Indicator"],
-            ["Tenor", 1],
-            ["Batch"],
+            ["Action"],
           ],
           paged(rows).map(
             (r) => `<tr>
               <td class="${TD} whitespace-nowrap">${esc(r.emp)}</td>
+              <td class="${TD}">${esc(r.name || "")}${r.batchName ? muted(esc(r.batchName)) : ""}</td>
               <td class="${TD}">${esc(r.className)}</td>
               <td class="${TD}">${esc(r.type)}</td>
-              <td class="${TDN}">${money(r.amtp)}</td>
-              <td class="${TD}">${esc(r.payind)}</td>
-              <td class="${TDN}">${esc(r.nomth)}</td>
-              <td class="${TD}">${muted(esc(r.batchName || ""))}</td>
+              <td class="${TDN}">${money(r.annual)}</td>
+              <td class="${TDN}">${money(r.monthly)}</td>
+              <td class="${TDN}">${r.prev === null ? "—" : money(r.prev)}</td>
+              <td class="${TD}">${esc(r.payind || "")}${r.nomth ? muted(`tenor ${esc(r.nomth)}`) : ""}</td>
+              <td class="${TD}">${
+                !on
+                  ? pill("Kept", "same")
+                  : r.action === "stop"
+                    ? pill("Stop input", "bad")
+                    : pill("Remove old entry", "bad")
+              }</td>
             </tr>`,
           ),
-          plan.options.removeStale
-            ? "No one loses an entry this month."
-            : "Removal is switched off — existing entries stay.",
+          on
+            ? "Everyone with an input for these payment types is on the sheet."
+            : "Stopping is switched off — inputs for staff not on the sheet stay.",
         );
       } else if (subTab === "excluded") {
         const rows = plan.excluded.filter((r) =>
@@ -966,13 +1048,16 @@
       if (!plan || !plan.canCommit) return;
       const t = plan.totals;
       const ok = await modal({
-        title: "Load this month's allowances?",
+        title: "Load these allowances?",
         okText: "Load Now",
         okColor: "green",
-        html: `<p class="mb-2"><b>${int(t.rows)}</b> records totalling <b>${money(t.amount)}</b> will be loaded as Temporary (T), tenor 1.</p>
+        html: `<p class="mb-2"><b>${int(t.writes)}</b> entries will be written to Payments/Deductions for <b>${int(t.rows)}</b> records on the sheet (${money(t.amount)} a month).</p>
                <ul class="list-disc list-inside space-y-1">
-                 <li>${int(t.replaced)} existing entries replaced</li>
-                 <li>${int(t.removed)} entries removed (staff not on the sheet)</li>
+                 <li>${int(t.newInputs)} new permanent inputs at amount &times; 12 (${money(t.newInputsAnnual)} a year)</li>
+                 <li>${int(t.variations)} variations recorded, ${int(t.cleared)} cleared (net ${signed(t.netVariation)} this month)</li>
+                 <li>${int(t.same + t.carried)} unchanged — nothing written</li>
+                 ${t.stopped ? `<li>${int(t.stopped)} inputs stopped (staff not on the sheet)</li>` : ""}
+                 ${t.removed ? `<li>${int(t.removed)} old entries removed (staff not on the sheet)</li>` : ""}
                  <li>${int(t.newEmployees)} new staff created in Personnel</li>
                  <li>${int(t.newElements)} new payment type(s) created</li>
                  ${t.excluded ? `<li><b>${int(t.excluded)}</b> records held back</li>` : ""}
@@ -994,7 +1079,9 @@
         const lines = Object.values(r.perClass)
           .map(
             (c) =>
-              `<li>${esc(c.name)}: ${int(c.inserted)} loaded (${money(c.amount)}), ${int(c.replaced)} replaced, ${int(c.removed)} removed</li>`,
+              `<li>${esc(c.name)}: ${int(c.newInputs)} new inputs, ${int(c.variations)} variations, ${int(c.cleared)} cleared, ${int(c.stopped)} stopped${
+                c.removed ? `, ${int(c.removed)} old entries removed` : ""
+              }</li>`,
           )
           .join("");
         resetUpload();

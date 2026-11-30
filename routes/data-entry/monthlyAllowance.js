@@ -19,7 +19,8 @@ const upload = multer({
 });
 
 const readOptions = (src = {}) => ({
-  removeStale: src.removeStale,
+  // removeStale is the name older pages send
+  stopMissing: src.stopMissing !== undefined ? src.stopMissing : src.removeStale,
   includeConflicts: src.includeConflicts,
   includeMismatches: src.includeMismatches,
 });
@@ -59,7 +60,9 @@ router.post("/preview/:id/plan", verifyToken, async (req, res) => {
   }
 });
 
-// 3. Load into py_payded (T, tenor 1), create new staff / payment types
+// 3. Write to py_payded: annual (x12) inputs for new people/types, variations
+//    where the sheet differs, stops for staff not on the sheet; create new
+//    staff / payment types
 router.post("/commit", verifyToken, async (req, res) => {
   try {
     const { previewId } = req.body || {};

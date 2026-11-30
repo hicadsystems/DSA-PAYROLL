@@ -1,20 +1,31 @@
 // ============================================================================
 // Monthly Allowance Upload (DSA)
 // ----------------------------------------------------------------------------
-// Takes the monthly DSA workbook ("Payroll Tables & Data Template Expected
-// From DSA") and loads it straight into py_payded as a one-month payment:
+// Takes the DSA workbook ("Payroll Tables & Data Template Expected From DSA")
+// and keeps py_payded in line with it, without reloading every month:
 //
-//   * payind = 'T', nomth = 1, amtp = the monthly figure on the sheet (no x12)
+//   * a person + payment type that has no input yet is loaded ONCE as a
+//     permanent input: payind = 'P', nomth = 0, amtp = monthly figure x 12.
+//     The payroll calculation pays amtp / 12 every month from then on.
+//   * on later uploads each sheet amount is compared with that input
+//     (py_payded.amtp, or py_masterpayded.totamtpayable when the input row is
+//     no longer in py_payded). A different amount is recorded as a variation
+//     on the input row (amt + amtad 'Add'/'Deduct' = sheet amount - amtp/12),
+//     which Master File Update adds to the month's pay (hisvar). The annual
+//     input itself is not changed. When the sheet amount goes back to the
+//     input amount the variation is cleared.
 //   * every sheet maps to a payment type per payroll class
 //     (py_allowance_sheetmap). A sheet that has never been seen before gets
 //     the next free PT3XX code and a py_elementtype row named after the sheet.
 //   * each row is matched to Personnel by service number, or — when that is
 //     missing/wrong ("CIV", "AWO", typos, split -A/-B numbers) — by account
 //     number + name. Staff who are genuinely not in hr_employees are created.
-//   * for the payment types on this month's file, entries for staff who are
-//     NOT on the sheet are removed (optional, on by default) so nobody keeps
-//     being paid from an old month.
-//   * py_payhistory (previous month) is read only to show what changed.
+//   * for the payment types on this file, staff who have an input but are NOT
+//     on the sheet are stopped (mak1 = 'Yes', optional, on by default). Old
+//     monthly 'T' entries from the previous version of this loader are
+//     replaced by the annual input, or removed when the person is not on the
+//     sheet.
+//   * py_payhistory (previous month) is read only to show what was paid.
 //
 // Everything is done in one transaction across the class databases, and every
 // row that is replaced/removed is backed up so the latest upload can be undone.
@@ -24,8 +35,9 @@ const XLSX = require("xlsx");
 const crypto = require("crypto");
 const pool = require("../../config/db");
 
-const PAY_INDICATOR = "T";
-const TENOR = 1;
+const PERMANENT = "P"; // pay indicator for the annual input
+const ANNUAL_FACTOR = 12; // input = monthly amount x 12; payroll pays 1/12
+const NO_VARIATION = "0.00"; // amtad on a plain input (as Payments/Deductions saves it)
 const CHUNK = 400;
 const PREVIEW_TTL_MS = 60 * 60 * 1000; // previews live for 1 hour
 const PROCESSING_STAGE = 666; // same threshold that hides Data Input
@@ -53,7 +65,7 @@ const DEFAULT_SHEET_MAP = [
 ];
 
 const DEFAULT_OPTIONS = {
-  removeStale: true,
+  stopMissing: true,
   includeConflicts: false,
   includeMismatches: false,
 };
@@ -276,6 +288,126 @@ function namesMatch(a, b) {
   if (A.words.some((x) => B.words.some((y) => tokensMatch(x, y)))) return true;
   const size = (u) => u.words.length + u.initials.length;
   return size(A) >= 2 && size(B) >= 2 && coveredBy(A, B) && coveredBy(B, A);
+}
+
+// ---------------------------------------------------------------------------
+// annual input + variation (what payroll pays for one person + type)
+// ---------------------------------------------------------------------------
+const upper = (v) =>
+  String(v ?? "")
+    .trim()
+    .toUpperCase();
+const eq2 = (a, b) => Math.abs(Number(a) - Number(b)) < 0.005;
+const monthlyOf = (annual) => round2(annual / ANNUAL_FACTOR);
+
+// T (temporary) and L (loan) count down; they are not an annual input
+const isCountdown = (ind) => ["T", "L"].includes(upper(ind));
+
+// py_payded.amt with amtad 'Add' / 'Deduct' is added to (taken from) the
+// month's pay by Master File Update; anything else in amtad is not a variation
+function signedVariation(row) {
+  const amt = Number(row.amt) || 0;
+  if (amt <= 0) return 0;
+  const how = upper(row.amtad);
+  if (how === "ADD") return round2(amt);
+  if (how === "DEDUCT") return -round2(amt);
+  return 0;
+}
+
+// annual amount the master file pays 1/12 of every month (0 = none)
+function masterBase(mp) {
+  if (!mp || isCountdown(mp.payindic)) return 0;
+  const v = Number(mp.totamtpayable) || 0;
+  return v > 0.1 ? round2(v) : 0; // 0.01 / 0.001 are markers, not amounts
+}
+
+// What a person + type stands at before this upload.
+//   base      annual input: py_payded.amtp, or the master file when the input
+//             row has gone (or holds only a variation)
+//   variation monthly variation already on the py_payded row
+//   kind      input | master | stopped | monthly (old T row) | none
+function inputState(pd, mp) {
+  if (pd) {
+    if (upper(pd.mak1) === "YES") return { base: 0, variation: 0, kind: "stopped" };
+    if (isCountdown(pd.payind)) return { base: 0, variation: 0, kind: "monthly" };
+    if ((Number(pd.amtp) || 0) > 0.1)
+      return {
+        base: round2(pd.amtp),
+        variation: signedVariation(pd),
+        kind: "input",
+      };
+    const base = masterBase(mp);
+    return base
+      ? { base, variation: signedVariation(pd), kind: "master" }
+      : { base: 0, variation: 0, kind: "none" };
+  }
+  const base = masterBase(mp);
+  return base
+    ? { base, variation: 0, kind: "master" }
+    : { base: 0, variation: 0, kind: "none" };
+}
+
+// The py_payded row this upload writes. A permanent input of `annual`, with
+// the month's variation (if any) on the same row; stop = mak1 'Yes', which
+// makes Master File Update set the payable to 0.
+function inputRow({ emp, code, annual, variation = 0, stop = false }) {
+  const v = round2(variation);
+  return {
+    emp,
+    code,
+    mak1: stop ? "Yes" : "No",
+    amtp: round2(annual),
+    mak2: "No",
+    amt: Math.abs(v),
+    amtad: v > 0 ? "Add" : v < 0 ? "Deduct" : NO_VARIATION,
+    amttd: 0,
+    payind: PERMANENT,
+    nomth: 0,
+  };
+}
+
+// value of a column whatever case the table declares it in (SELECT *)
+function colOf(row, name) {
+  if (name in row) return row[name];
+  const k = Object.keys(row).find((x) => x.toLowerCase() === name.toLowerCase());
+  return k === undefined ? undefined : row[k];
+}
+
+// py_payded + py_masterpayded rows for the given payment types of one class
+async function loadInputs(conn, db, codes, lock = false) {
+  if (!codes.length) return { current: [], master: [] };
+  const [pd] = await conn.query(
+    `SELECT * FROM ${T(db, "py_payded")} WHERE type IN (?)${lock ? " FOR UPDATE" : ""}`,
+    [codes],
+  );
+  const [mp] = await conn.query(
+    `SELECT his_empno, his_type, totamtpayable, payindic
+       FROM ${T(db, "py_masterpayded")}
+      WHERE his_type IN (?)`,
+    [codes],
+  );
+  return {
+    current: pd.map((r) => ({
+      emp: String(colOf(r, "Empl_ID") ?? "").trim(),
+      empKey: upper(colOf(r, "Empl_ID")),
+      type: upper(colOf(r, "type")),
+      amtp: Number(colOf(r, "amtp")) || 0,
+      amt: Number(colOf(r, "amt")) || 0,
+      amtad: colOf(r, "amtad") ?? null,
+      payind: colOf(r, "payind") ?? null,
+      nomth: colOf(r, "nomth") ?? null,
+      mak1: colOf(r, "mak1") ?? null,
+      batchName: colOf(r, "batchName") ?? null,
+      raw: r,
+    })),
+    master: mp.map((r) => ({
+      emp: String(r.his_empno ?? "").trim(),
+      empKey: upper(r.his_empno),
+      type: upper(r.his_type),
+      totamtpayable: Number(r.totamtpayable) || 0,
+      payindic: r.payindic,
+    })),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1202,9 +1334,12 @@ async function analyse(buffer, fileName) {
       }
     }
 
-    // ---- what is in py_payded now, and what was paid last month ----
+    // ---- the inputs in place now (py_payded + master file), and what was
+    //      paid last month ----
     const current = {};
+    const master = {};
     const history = {};
+    const names = {};
     for (const cls of Object.values(classes)) {
       const codes = [
         ...new Set(
@@ -1214,23 +1349,19 @@ async function analyse(buffer, fileName) {
         ),
       ];
       current[cls.code] = [];
+      master[cls.code] = [];
       history[cls.code] = new Map();
       if (!codes.length) continue;
 
-      const [rows] = await conn.query(
-        `SELECT Empl_ID, type, amtp, payind, nomth, batchName
-           FROM ${T(cls.db, "py_payded")}
-          WHERE type IN (?)`,
-        [codes],
-      );
-      current[cls.code] = rows.map((r) => ({
-        emp: String(r.Empl_ID || "").trim(),
-        type: String(r.type).toUpperCase(),
-        amtp: Number(r.amtp) || 0,
-        payind: r.payind,
-        nomth: r.nomth,
-        batchName: r.batchName,
-      }));
+      const inputs = await loadInputs(conn, cls.db, codes);
+      current[cls.code] = inputs.current;
+      master[cls.code] = inputs.master;
+      // names for people who may be stopped (they are not on the sheet)
+      for (const r of [...inputs.current, ...inputs.master]) {
+        if (names[r.empKey] !== undefined) continue;
+        const e = staff.byId.get(normId(r.emp));
+        names[r.empKey] = e ? hrName(e) : "";
+      }
 
       const p = periods[cls.code];
       const m = Math.min(12, Math.max(1, p.prevMonth));
@@ -1265,6 +1396,8 @@ async function analyse(buffer, fileName) {
       newEmployees,
       items: [...items.values()],
       current,
+      master,
+      names,
       history: Object.fromEntries(
         Object.entries(history).map(([k, v]) => [k, Object.fromEntries(v)]),
       ),
@@ -1282,6 +1415,18 @@ async function analyse(buffer, fileName) {
 // ---------------------------------------------------------------------------
 // FINALISE: apply the user's options to an analysis (no database access)
 // ---------------------------------------------------------------------------
+// Every person + type on the sheet gets one status:
+//   new        no input yet (or only an old monthly T entry, or a stopped
+//              one): load amount x 12 as a permanent input
+//   variation  sheet differs from input / 12: record the difference
+//   updated    a variation was already there, the difference has changed
+//   carried    the same variation is already recorded: nothing to write
+//   cleared    sheet is back to input / 12: remove the old variation
+//   same       sheet = input / 12 and no variation: nothing to write
+// People with an input for these types who are not on the sheet are stopped
+// (or, for leftovers with no annual input, removed) when stopMissing is on.
+const STATUS_ORDER = ["new", "variation", "updated", "cleared", "carried", "same"];
+
 function finalise(analysis, rawOptions = {}) {
   const options = { ...DEFAULT_OPTIONS };
   for (const k of Object.keys(DEFAULT_OPTIONS)) {
@@ -1298,7 +1443,27 @@ function finalise(analysis, rawOptions = {}) {
     (blocked ? excluded : load).push(it);
   }
 
-  const loadKeys = new Set(load.map((i) => `${i.cls}|${i.empKey}|${i.code}`));
+  // one entry per person + type (a held-back row the user chose to load can
+  // share a person/type with a normal row)
+  const merged = new Map();
+  for (const it of load) {
+    const k = `${it.cls}|${it.empKey}|${it.code}`;
+    const m = merged.get(k);
+    if (m) {
+      m.amount = round2(m.amount + it.amount);
+      m.sources.push(...it.sources);
+      m.notes.push(...it.notes);
+      m.flag = m.flag || it.flag;
+      m.isNew = m.isNew && it.isNew;
+    } else {
+      merged.set(k, { ...it, sources: [...it.sources], notes: [...it.notes] });
+    }
+  }
+
+  // anyone on the sheet — loaded or held back — is never stopped
+  const onSheet = new Set(
+    analysis.items.map((i) => `${i.cls}|${i.empKey}|${i.code}`),
+  );
   const loadEmpKeys = new Set(load.map((i) => i.empKey));
   const employeesToCreate = analysis.newEmployees.filter((e) =>
     loadEmpKeys.has(e.key),
@@ -1310,9 +1475,9 @@ function finalise(analysis, rawOptions = {}) {
 
   const perClass = {};
   const blockers = [];
-  const removals = [];
-  let replaced = 0;
   const records = [];
+  const stops = [];
+  const writes = [];
 
   for (const cls of Object.values(analysis.classes)) {
     const clsItems = analysis.items.filter((i) => i.cls === cls.code);
@@ -1320,7 +1485,18 @@ function finalise(analysis, rawOptions = {}) {
     const codes = new Set(clsItems.map((i) => i.code));
     const period = analysis.periods[cls.code];
     const hist = analysis.history[cls.code] || {};
-    const loadedHere = load.filter((i) => i.cls === cls.code);
+    const pdByKey = new Map(
+      ((analysis.current || {})[cls.code] || []).map((r) => [
+        `${r.empKey}|${r.type}`,
+        r,
+      ]),
+    );
+    const mpByKey = new Map(
+      ((analysis.master || {})[cls.code] || []).map((r) => [
+        `${r.empKey}|${r.type}`,
+        r,
+      ]),
+    );
 
     if (period.stage >= PROCESSING_STAGE) {
       blockers.push(
@@ -1328,24 +1504,54 @@ function finalise(analysis, rawOptions = {}) {
       );
     }
 
-    let clsReplaced = 0;
-    for (const row of analysis.current[cls.code] || []) {
-      const k = `${cls.code}|${row.emp.toUpperCase()}|${row.type}`;
-      if (loadKeys.has(k)) {
-        clsReplaced++;
-      } else if (options.removeStale && codes.has(row.type)) {
-        removals.push({ cls: cls.code, className: cls.name, ...row });
-      }
-    }
-    replaced += clsReplaced;
+    const counts = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0]));
+    let clsRows = 0;
+    let clsAmount = 0;
+    let clsWrites = 0;
+    let replacedMonthly = 0;
 
-    const changes = { new: 0, changed: 0, same: 0, dropped: 0 };
-    for (const it of loadedHere) {
-      const prev = hist[`${it.empKey}|${it.code}`];
-      let change = "new";
-      if (prev !== undefined)
-        change = Math.abs(prev - it.amount) < 0.005 ? "same" : "changed";
-      changes[change]++;
+    // ---- people on the sheet ----
+    for (const it of merged.values()) {
+      if (it.cls !== cls.code) continue;
+      const key = `${it.empKey}|${it.code}`;
+      const pd = pdByKey.get(key) || null;
+      const st = inputState(pd, mpByKey.get(key));
+
+      let status;
+      let annual;
+      let variation = 0;
+      let row = null;
+      if (!st.base) {
+        status = "new";
+        annual = round2(it.amount * ANNUAL_FACTOR);
+        row = inputRow({ emp: it.emp, code: it.code, annual });
+        if (st.kind === "monthly") replacedMonthly++;
+      } else {
+        annual = st.base;
+        variation = round2(it.amount - monthlyOf(st.base));
+        if (eq2(variation, 0)) variation = 0;
+        if (eq2(variation, st.variation)) {
+          status = variation ? "carried" : "same";
+        } else {
+          status = !variation ? "cleared" : st.variation ? "updated" : "variation";
+          row = inputRow({
+            emp: pd ? pd.emp : it.emp,
+            code: it.code,
+            annual,
+            variation,
+          });
+        }
+      }
+
+      counts[status]++;
+      clsRows++;
+      clsAmount = round2(clsAmount + it.amount);
+      if (row) {
+        clsWrites++;
+        writes.push({ cls: cls.code, status, existing: pd, row });
+      }
+
+      const prev = hist[key];
       records.push({
         cls: cls.code,
         className: cls.name,
@@ -1353,8 +1559,17 @@ function finalise(analysis, rawOptions = {}) {
         name: it.name,
         code: it.code,
         amount: it.amount,
+        status,
+        write: !!row,
+        // the input as it stands now (monthly = annual / 12)
+        inputAnnual: st.base || null,
+        inputMonthly: st.base ? monthlyOf(st.base) : null,
+        inputKind: st.kind,
+        prevVariation: st.variation,
+        // after this upload
+        annual,
+        variation,
         prev: prev === undefined ? null : prev,
-        change,
         newEmployee: it.isNew,
         exited: it.exited,
         flag: it.flag || null,
@@ -1362,12 +1577,52 @@ function finalise(analysis, rawOptions = {}) {
         notes: it.notes,
       });
     }
-    const loadedEmpCodes = new Set(
-      loadedHere.map((i) => `${i.empKey}|${i.code}`),
-    );
-    for (const k of Object.keys(hist)) {
-      const code = k.split("|").pop();
-      if (codes.has(code) && !loadedEmpCodes.has(k)) changes.dropped++;
+
+    // ---- people with an input for these types who are not on the sheet ----
+    let clsStops = 0;
+    const seen = new Set();
+    for (const key of [...pdByKey.keys(), ...mpByKey.keys()]) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const code = key.split("|").pop();
+      if (!codes.has(code) || onSheet.has(`${cls.code}|${key}`)) continue;
+
+      const pd = pdByKey.get(key) || null;
+      const mp = mpByKey.get(key) || null;
+      const st = inputState(pd, mp);
+      const emp = pd ? pd.emp : mp.emp;
+      const empKey = (pd || mp).empKey;
+
+      let action = null;
+      let row = null;
+      if (st.base) {
+        action = "stop";
+        row = inputRow({ emp, code, annual: st.base, stop: true });
+      } else if (pd && st.kind !== "stopped") {
+        action = "remove"; // old monthly entry, or a variation with no input
+      }
+      if (!action) continue;
+
+      clsStops++;
+      if (options.stopMissing) {
+        clsWrites++;
+        writes.push({ cls: cls.code, status: action, existing: pd, row });
+      }
+      stops.push({
+        cls: cls.code,
+        className: cls.name,
+        emp,
+        name: (analysis.names || {})[empKey] || "",
+        type: code,
+        action,
+        annual: st.base || null, // an old monthly entry has no annual input
+        monthly: st.base ? monthlyOf(st.base) : pd ? pd.amtp : 0,
+        variation: st.variation,
+        payind: pd ? pd.payind : mp.payindic,
+        nomth: pd ? pd.nomth : null,
+        batchName: pd ? pd.batchName : null,
+        prev: hist[key] === undefined ? null : hist[key],
+      });
     }
 
     perClass[cls.code] = {
@@ -1376,16 +1631,31 @@ function finalise(analysis, rawOptions = {}) {
       db: cls.db,
       period,
       codes: [...codes].sort(),
-      rows: loadedHere.length,
-      amount: round2(loadedHere.reduce((a, i) => a + i.amount, 0)),
-      replaced: clsReplaced,
-      removed: removals.filter((r) => r.cls === cls.code).length,
-      changes,
+      rows: clsRows,
+      amount: clsAmount,
+      counts,
+      replacedMonthly,
+      notOnSheet: clsStops,
+      stopped: options.stopMissing ? clsStops : 0,
+      writes: clsWrites,
     };
   }
 
   const missingSheets = analysis.knownSheets.filter(
     (k) => !analysis.fileSheetKeys.includes(k),
+  );
+  const sum = (field) =>
+    Object.values(perClass).reduce((a, c) => a + c[field], 0);
+  const countOf = (s) =>
+    Object.values(perClass).reduce((a, c) => a + c.counts[s], 0);
+  const applied = options.stopMissing ? stops : [];
+
+  records.sort(
+    (a, b) =>
+      STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) ||
+      String(a.className).localeCompare(String(b.className)) ||
+      String(a.emp).localeCompare(String(b.emp)) ||
+      String(a.code).localeCompare(String(b.code)),
   );
 
   return {
@@ -1430,7 +1700,7 @@ function finalise(analysis, rawOptions = {}) {
       }),
     ),
     records,
-    removals,
+    stops,
     excluded: excluded.map((i) => ({
       cls: i.cls,
       className: analysis.classes[i.cls].name,
@@ -1446,10 +1716,24 @@ function finalise(analysis, rawOptions = {}) {
     })),
     issues: analysis.issues,
     totals: {
-      rows: load.length,
-      amount: round2(load.reduce((a, i) => a + i.amount, 0)),
-      replaced,
-      removed: removals.length,
+      rows: records.length,
+      amount: round2(records.reduce((a, r) => a + r.amount, 0)),
+      newInputs: countOf("new"),
+      newInputsAnnual: round2(
+        records
+          .filter((r) => r.status === "new")
+          .reduce((a, r) => a + r.annual, 0),
+      ),
+      replacedMonthly: sum("replacedMonthly"),
+      variations: countOf("variation") + countOf("updated"),
+      carried: countOf("carried"),
+      cleared: countOf("cleared"),
+      same: countOf("same"),
+      netVariation: round2(records.reduce((a, r) => a + r.variation, 0)),
+      notOnSheet: stops.length,
+      stopped: applied.filter((s) => s.action === "stop").length,
+      removed: applied.filter((s) => s.action === "remove").length,
+      writes: writes.length,
       excluded: excluded.length,
       newEmployees: employeesToCreate.length,
       newElements: elementsToCreate.filter((e) => e.create).length,
@@ -1459,15 +1743,15 @@ function finalise(analysis, rawOptions = {}) {
       ).length,
     },
     blockers,
-    canCommit: blockers.length === 0 && load.length > 0,
-    _load: load,
+    canCommit: blockers.length === 0 && writes.length > 0,
+    _writes: writes,
     _employees: employeesToCreate,
     _elements: elementsToCreate,
   };
 }
 
 const publicPlan = (plan) => {
-  const { _load, _employees, _elements, ...rest } = plan;
+  const { _writes, _employees, _elements, ...rest } = plan;
   return rest;
 };
 
@@ -1536,11 +1820,14 @@ async function backupRows(conn, masterDb, batchName, db, kind, rows, keyFn) {
 
 async function commit(previewId, userId, userName, options) {
   const { analysis } = getPreview(previewId, userId);
-  const plan = finalise(analysis, options);
+  let plan = finalise(analysis, options);
   if (plan.blockers.length)
     throw Object.assign(new Error(plan.blockers.join(" ")), { status: 409 });
-  if (!plan._load.length)
-    throw Object.assign(new Error("Nothing to load"), { status: 400 });
+  if (!plan._writes.length)
+    throw Object.assign(
+      new Error("Nothing to load — the inputs already match this file"),
+      { status: 400 },
+    );
 
   const masterDb = pool.getMasterDb();
   const createdBy = cut(userName || "SYSTEM", 20);
@@ -1571,6 +1858,25 @@ async function commit(previewId, userId, userName, options) {
     }
 
     await conn.beginTransaction();
+
+    // the inputs may have changed since the preview (manual entries, another
+    // upload): read them again under lock and work the plan out from those
+    const fresh = {
+      ...analysis,
+      current: { ...analysis.current },
+      master: { ...analysis.master },
+    };
+    for (const c of plan.classes) {
+      const inputs = await loadInputs(conn, c.db, c.codes, true);
+      fresh.current[c.code] = inputs.current;
+      fresh.master[c.code] = inputs.master;
+    }
+    plan = finalise(fresh, options);
+    if (!plan._writes.length)
+      throw Object.assign(
+        new Error("Nothing to load — the inputs already match this file"),
+        { status: 400 },
+      );
 
     // 1. new payment types + sheet map
     for (const e of plan._elements) {
@@ -1680,76 +1986,48 @@ async function commit(previewId, userId, userName, options) {
       result.employeesCreated++;
     }
 
-    // 3. py_payded per class: back up, clear, insert
+    // 3. py_payded per class: back up the rows being replaced, remove them,
+    //    insert the annual inputs / variations / stops
     for (const c of plan.classes) {
-      const loadRows = plan._load.filter((i) => i.cls === c.code);
-      const codes = c.codes;
-      if (!codes.length) continue;
+      const writes = plan._writes.filter((w) => w.cls === c.code);
+      if (!writes.length) continue;
 
-      const [existing] = await conn.query(
-        `SELECT * FROM ${T(c.db, "py_payded")} WHERE type IN (?) FOR UPDATE`,
-        [codes],
-      );
-      const loadKeys = new Set(loadRows.map((i) => `${i.empKey}|${i.code}`));
-      const keyOf = (r) =>
-        `${String(r.Empl_ID || "")
-          .trim()
-          .toUpperCase()}|${String(r.type).toUpperCase()}`;
-      const toDelete = plan.options.removeStale
-        ? existing
-        : existing.filter((r) => loadKeys.has(keyOf(r)));
-
+      const old = writes.filter((w) => w.existing).map((w) => w.existing);
       await backupRows(
         conn,
         masterDb,
         batchName,
         c.db,
         "payded_old",
-        toDelete,
-        keyOf,
+        old.map((r) => r.raw),
+        (r) => `${upper(colOf(r, "Empl_ID"))}|${upper(colOf(r, "type"))}`,
       );
-
-      if (plan.options.removeStale) {
+      for (const part of chunk(old)) {
         await conn.query(
-          `DELETE FROM ${T(c.db, "py_payded")} WHERE type IN (?)`,
-          [codes],
+          `DELETE FROM ${T(c.db, "py_payded")} WHERE (Empl_ID, type) IN (?)`,
+          [part.map((r) => [colOf(r.raw, "Empl_ID"), colOf(r.raw, "type")])],
         );
-      } else {
-        for (const part of chunk(toDelete)) {
-          await conn.query(
-            `DELETE FROM ${T(c.db, "py_payded")} WHERE (Empl_ID, type) IN (?)`,
-            [part.map((r) => [r.Empl_ID, r.type])],
-          );
-        }
-      }
-
-      // one py_payded row per person + type (a held-back row the user chose to
-      // load can share a person/type with a normal row)
-      const merged = new Map();
-      for (const i of loadRows) {
-        const k = `${i.empKey}|${i.code}`;
-        if (merged.has(k))
-          merged.get(k).amount = round2(merged.get(k).amount + i.amount);
-        else merged.set(k, { emp: i.emp, code: i.code, amount: i.amount });
       }
 
       const now = formatLocal(new Date());
-      for (const part of chunk([...merged.values()])) {
+      const rows = writes.filter((w) => w.row).map((w) => w.row);
+      for (const part of chunk(rows)) {
         await conn.query(
           `INSERT INTO ${T(c.db, "py_payded")}
-             (Empl_ID, type, mak1, amtp, mak2, amt, amttd, payind, nomth, createdby, datecreated, batchName)
+             (Empl_ID, type, mak1, amtp, mak2, amt, amtad, amttd, payind, nomth, createdby, datecreated, batchName)
            VALUES ?`,
           [
-            part.map((i) => [
-              i.emp,
-              i.code,
-              "",
-              i.amount,
-              "",
-              0,
-              0,
-              PAY_INDICATOR,
-              TENOR,
+            part.map((r) => [
+              r.emp,
+              r.code,
+              r.mak1,
+              r.amtp,
+              r.mak2,
+              r.amt,
+              r.amtad,
+              r.amttd,
+              r.payind,
+              r.nomth,
               createdBy,
               now,
               batchName,
@@ -1758,14 +2036,17 @@ async function commit(previewId, userId, userName, options) {
         );
       }
 
+      const n = (status) => writes.filter((w) => w.status === status).length;
       result.perClass[c.code] = {
         name: c.name,
-        inserted: merged.size,
+        rows: c.rows,
         amount: c.amount,
-        removed:
-          toDelete.length -
-          existing.filter((r) => loadKeys.has(keyOf(r))).length,
-        replaced: existing.filter((r) => loadKeys.has(keyOf(r))).length,
+        newInputs: n("new"),
+        variations: n("variation") + n("updated"),
+        cleared: n("cleared"),
+        stopped: n("stop"),
+        removed: n("remove"),
+        written: rows.length,
       };
     }
 
@@ -2110,5 +2391,14 @@ module.exports = {
   listSheetMap,
   updateSheetMap,
   // exported for reuse / unit tests
-  _internals: { parseWorkbook, namesMatch, toYMD, finalise, DEFAULT_SHEET_MAP },
+  _internals: {
+    parseWorkbook,
+    namesMatch,
+    toYMD,
+    finalise,
+    inputState,
+    inputRow,
+    previews,
+    DEFAULT_SHEET_MAP,
+  },
 };
