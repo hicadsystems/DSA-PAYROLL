@@ -15,14 +15,45 @@ const pool = require("../../../config/db");
 const verifyToken = require("../../../middware/authentication");
 const engine = require("./payslip.engine");
 
-// Only payroll admins (role "hicad" — same flag the payslip page uses to show
-// the admin tab) may search for or generate other personnel's payslips.
-function requirePayslipAdmin(req, res, next) {
-  if (String(req.user_role || "").toLowerCase() === "hicad") return next();
+// Who may search for and generate other personnel's payslips: HICAD, plus any
+// payroll role that Role Permissions lets see Reports > Payslips (or
+// Consolidated Payslips) in the payroll dashboard. The payslip page asks
+// /access to decide whether to show its Admin tab, so both agree.
+const PAYSLIP_MENU_KEYS = ["pay-slips", "consolidated-payslip"];
+
+async function isPayslipAdmin(req) {
+  const role = String(req.user_role || "").trim();
+  if (!role) return false; // personnel who are not payroll users
+  if (role.toLowerCase() === "hicad") return true;
+  try {
+    const db = "`" + String(pool.getMasterDb()).replace(/`/g, "``") + "`";
+    const [rows] = await pool.query(
+      `SELECT 1
+         FROM ${db}.roles r
+         JOIN ${db}.role_menu_permissions p ON p.role_id = r.id
+         JOIN ${db}.menu_items m ON m.id = p.menu_item_id
+        WHERE r.name = ? AND m.menu_key IN (?)
+        LIMIT 1`,
+      [role, PAYSLIP_MENU_KEYS],
+    );
+    return rows.length > 0;
+  } catch (err) {
+    console.error("❌ Payslip admin check failed:", err.message);
+    return false;
+  }
+}
+
+async function requirePayslipAdmin(req, res, next) {
+  if (await isPayslipAdmin(req)) return next();
   return res
     .status(403)
     .json({ error: "You are not authorised to access other personnel payslips." });
 }
+
+// Whether to show the Admin tab on the payslip page
+router.get("/access", verifyToken, async (req, res) => {
+  res.json({ admin: await isPayslipAdmin(req) });
+});
 
 async function resolveEmployeeIds(
   mode,
