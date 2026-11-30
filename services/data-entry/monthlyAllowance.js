@@ -7,13 +7,17 @@
 //   * a person + payment type that has no input yet is loaded ONCE as a
 //     permanent input: payind = 'P', nomth = 0, amtp = monthly figure x 12.
 //     The payroll calculation pays amtp / 12 every month from then on.
-//   * on later uploads each sheet amount is compared with that input
-//     (py_payded.amtp, or py_masterpayded.totamtpayable when the input row is
-//     no longer in py_payded). A different amount is recorded as a variation
-//     on the input row (amt + amtad 'Add'/'Deduct' = sheet amount - amtp/12),
-//     which Master File Update adds to the month's pay (hisvar). The annual
-//     input itself is not changed. When the sheet amount goes back to the
-//     input amount the variation is cleared.
+//   * month-end clears py_payded, so from the next month on the input lives
+//     in py_masterpayded (totamtpayable, kept as is for 'P').
+//   * each upload compares every sheet amount with that input
+//     (py_payded.amtp if it was entered this month, else
+//     py_masterpayded.totamtpayable). A different amount is recorded as a
+//     variation on the input row (amt + amtad 'Add'/'Deduct' = sheet amount
+//     - input/12), which Master File Update adds to the month's pay (hisvar).
+//     The annual input itself is not changed. A variation is paid for that
+//     month only (month-end clears it); the next upload records it again if
+//     the sheet still differs. Re-uploading in the same month updates or
+//     clears the variation already recorded.
 //   * every sheet maps to a payment type per payroll class
 //     (py_allowance_sheetmap). A sheet that has never been seen before gets
 //     the next free PT3XX code and a py_elementtype row named after the sheet.

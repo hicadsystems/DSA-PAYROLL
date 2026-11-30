@@ -50,8 +50,13 @@
             <li>
               Where a sheet amount differs from the input, the difference is
               recorded as a <span class="font-semibold">variation</span>
-              (Add/Deduct) on that input and added to the month's pay. The
-              annual input is not changed.
+              (Add/Deduct) on that input for this month only. The annual
+              input is not changed.
+            </li>
+            <li>
+              Upload the workbook every month before processing, so that
+              month's variations and stops are recorded. In a month with no
+              upload, staff are paid the input &divide; 12.
             </li>
             <li>
               Nothing is saved until you check the results and click Load.
@@ -330,7 +335,7 @@
       variation: ["Variation", "changed"],
       updated: ["Variation changed", "changed"],
       cleared: ["Variation cleared", "ok"],
-      carried: ["Variation already recorded", "same"],
+      carried: ["Already recorded this month", "same"],
       same: ["No change", "same"],
     };
     const signed = (n) =>

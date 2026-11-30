@@ -77,7 +77,8 @@ Use **Generate Report** to review variation records and **View Payments/Deductio
 **Data Input > Monthly Allowance Upload** keeps the allowances on the DSA workbook in line with Payments/Deductions without reloading them every month:
 
 - A person and payment type with no input yet is loaded once as a **Permanent (P)** input of the sheet's monthly amount **× 12**. The payroll calculation pays 1/12 of it every month.
-- When the workbook is uploaded again, each amount is compared with that input. If it differs, the difference (sheet amount − input ÷ 12) is recorded on the input as a **variation** (Add or Deduct) and added to that month's pay; the annual input itself is not changed. When the amount goes back to the input amount, the variation is cleared. Amounts that match are left alone.
+- When the workbook is uploaded again, each amount is compared with that input. If it differs, the difference (sheet amount − input ÷ 12) is recorded on the input as a **variation** (Add or Deduct) and added to that month's pay; the annual input itself is not changed. Amounts that match are left alone.
+- Month-end clears Payments/Deductions, so a variation is paid for that month only. Upload the workbook every month before processing: if an amount still differs it is recorded again; if it is back to the input amount nothing is recorded. In a month with no upload, staff are paid input ÷ 12 and nobody is stopped.
 - With **Stop payments for staff not on this sheet** ticked, anyone who has an input for the payment types in the file but is not on the sheet has that input stopped (Delete Marker = Yes), so they are not paid for it.
 - The first upload after this change replaces the old monthly (T, tenor 1) entries with annual inputs.
 
