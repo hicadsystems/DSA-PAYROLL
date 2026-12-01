@@ -79,10 +79,19 @@ function injectWithScripts(container, html) {
 // ══════════════════════════════════════════════════════════
 var fullName = localStorage.getItem("full_name") || "Officer";
 
+// Personnel sign in with a name already built as "Rank. SURNAME I."
+// (e.g. "Cdr. OKON B.", "Maj Gen. ABUBAKAR S."), so a rank can be more than
+// one word. Other names ("First Middle Last") are shortened to
+// "First Middle L.".
 function formatDisplayName(name) {
   var parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0];
-  if (parts.length === 2) return parts[0] + " " + parts[1];
+  if (parts.length <= 2) return parts.join(" ");
+  // ends with an initial: already "Rank. SURNAME I."
+  if (/^[A-Za-z]\.$/.test(parts[parts.length - 1])) return parts.join(" ");
+  // a rank ending in "." before the surname, but no initial: keep it all
+  for (var i = parts.length - 2; i >= 0; i--) {
+    if (/\.$/.test(parts[i])) return parts.join(" ");
+  }
   return (
     parts[0] + " " + parts[1] + " " + parts[parts.length - 1].charAt(0) + "."
   );

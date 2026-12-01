@@ -245,7 +245,8 @@ router.post("/pre-login", async (req, res) => {
 
     // ── 4. Build full name ────────────────────────────────────
     const full_name = [
-      emp.Title ? emp.Title.trim() + "." : null,
+      // a rank already ending in "." ("Maj Gen.") must not get a second one
+      emp.Title ? emp.Title.trim().replace(/\.+$/, "") + "." : null,
       emp.Surname,
       emp.OtherName ? emp.OtherName.trim().charAt(0) + "." : null,
     ]
