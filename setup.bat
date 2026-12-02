@@ -53,15 +53,67 @@ echo.
 :: ============================================================
 echo [0/8] Stopping existing DSA Payroll services...
 
+set "ENV_FILE=%~dp0.env.local"
+set "PROD_ENV_FILE=%~dp0.env.production"
+if not exist "%ENV_FILE%" (
+    echo [ERROR] .env.local not found at %ENV_FILE%
+    echo         Please create it before running this script.
+    pause
+    exit /b 1
+)
+
+:: App (Node) port: PORT from .env.production (what the services load,
+:: they run with NODE_ENV=production), else from .env.local, else ask.
+set "APP_PORT="
+if exist "%PROD_ENV_FILE%" (
+    for /f "usebackq tokens=1,* delims==" %%A in ("%PROD_ENV_FILE%") do (
+        for /f "tokens=1 delims=# " %%C in ("%%B") do (
+            if /i "%%A"=="PORT" set "APP_PORT=%%C"
+        )
+    )
+)
+if not defined APP_PORT (
+    for /f "usebackq tokens=1,* delims==" %%A in ("%ENV_FILE%") do (
+        for /f "tokens=1 delims=# " %%C in ("%%B") do (
+            if /i "%%A"=="PORT" set "APP_PORT=%%C"
+        )
+    )
+)
+:: must be a whole number (no pipe: !VAR! is not expanded in a piped block)
+if not defined APP_PORT goto ask_app_port
+set "NOT_DIGITS="
+for /f "delims=0123456789" %%X in ("!APP_PORT!") do set "NOT_DIGITS=%%X"
+if defined NOT_DIGITS (
+    echo [WARN] PORT=!APP_PORT! in the env file is not a number.
+    goto ask_app_port
+)
+echo [OK] App port from env file: !APP_PORT!
+goto app_port_done
+
+:ask_app_port
+echo [WARN] No usable PORT in .env.production or .env.local.
+set "APP_PORT="
+set /p "APP_PORT=Enter the app (Node) port [7070]: "
+if not defined APP_PORT set "APP_PORT=7070"
+set "NOT_DIGITS="
+for /f "delims=0123456789" %%X in ("!APP_PORT!") do set "NOT_DIGITS=%%X"
+if defined NOT_DIGITS (
+    echo [ERROR] Port must be a number - try again.
+    goto ask_app_port
+)
+echo [OK] App port !APP_PORT! will be added to the env files that lack PORT
+
+:app_port_done
+
 schtasks /end /tn "DsaPayroll-App"   >nul 2>&1
 schtasks /end /tn "DsaPayroll-Proxy" >nul 2>&1
 echo [INFO] Stopped existing tasks (if running)
 
 timeout /t 3 /nobreak >nul
 
-:: Force kill port 7070 — always ours
-for /f "tokens=5" %%A in ('netstat -ano ^| findstr /i "0.0.0.0:7070 " ^| findstr /i "LISTENING"') do (
-    echo [INFO] Killing process on port 7070 ^(PID %%A^)...
+:: Force kill whatever listens on the app port — always ours
+for /f "tokens=5" %%A in ('netstat -ano -p tcp ^| findstr /i "LISTENING" ^| findstr /c:":%APP_PORT% "') do (
+    echo [INFO] Killing process on port %APP_PORT% ^(PID %%A^)...
     taskkill /PID %%A /F >nul 2>&1
 )
 
@@ -125,8 +177,6 @@ if defined P80_PID (
     set "HTTP_PORT=80"
 )
 
-set "APP_PORT=7070"
-
 echo [OK] Ports — App:%APP_PORT%  HTTPS:%HTTPS_PORT%  HTTP:%HTTP_PORT%
 timeout /t 2 /nobreak >nul
 
@@ -136,16 +186,7 @@ timeout /t 2 /nobreak >nul
 :: ============================================================
 echo.
 echo [1/8] Checking .env.local...
-
-set "ENV_FILE=%~dp0.env.local"
-if not exist "%ENV_FILE%" (
-    echo [ERROR] .env.local not found at %ENV_FILE%
-    echo         Please create it before running this script.
-    pause
-    exit /b 1
-)
-
-echo [OK] .env.local found
+echo [OK] .env.local found ^(checked in step 0^)
 
 
 :: ============================================================
@@ -260,7 +301,7 @@ echo [INFO] Writing env vars to .env.local and .env.production...
 
 set "TEMP_PS=%TEMP%\write_env.ps1"
 
-> "%TEMP_PS%" echo function Write-EnvVars($filePath, $ip, $domain, $bindAddress, $httpsPort, $httpPort) {
+> "%TEMP_PS%" echo function Write-EnvVars($filePath, $ip, $domain, $bindAddress, $httpsPort, $httpPort, $appPort) {
 >> "%TEMP_PS%" echo     if (-not (Test-Path $filePath)) { return }
 >> "%TEMP_PS%" echo     $lines = Get-Content $filePath ^| Where-Object {
 >> "%TEMP_PS%" echo         $_ -notmatch '^LOCAL_IP=' -and
@@ -288,10 +329,11 @@ set "TEMP_PS=%TEMP%\write_env.ps1"
 >> "%TEMP_PS%" echo         $out += "HTTPS_PORT=$httpsPort"
 >> "%TEMP_PS%" echo         $out += "HTTP_PORT=$httpPort"
 >> "%TEMP_PS%" echo     }
+>> "%TEMP_PS%" echo     if (-not ($out -match '^^PORT=\s*[0-9]')) { $out = @($out ^| Where-Object { $_ -notmatch '^^PORT=' }); $out += "PORT=$appPort" }
 >> "%TEMP_PS%" echo     $out ^| Set-Content $filePath -Encoding UTF8
 >> "%TEMP_PS%" echo }
->> "%TEMP_PS%" echo Write-EnvVars '%~dp0.env.local'      '%LOCAL_IP%' '%DOMAIN%' '%BIND_ADDRESS%' '%HTTPS_PORT%' '%HTTP_PORT%'
->> "%TEMP_PS%" echo Write-EnvVars '%~dp0.env.production' '%LOCAL_IP%' '%DOMAIN%' '%BIND_ADDRESS%' '%HTTPS_PORT%' '%HTTP_PORT%'
+>> "%TEMP_PS%" echo Write-EnvVars '%~dp0.env.local'      '%LOCAL_IP%' '%DOMAIN%' '%BIND_ADDRESS%' '%HTTPS_PORT%' '%HTTP_PORT%' '%APP_PORT%'
+>> "%TEMP_PS%" echo Write-EnvVars '%~dp0.env.production' '%LOCAL_IP%' '%DOMAIN%' '%BIND_ADDRESS%' '%HTTPS_PORT%' '%HTTP_PORT%' '%APP_PORT%'
 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP_PS%"
 del "%TEMP_PS%" >nul 2>&1
@@ -301,6 +343,7 @@ echo [OK] LOCAL_DOMAIN=%DOMAIN%
 echo [OK] BIND_ADDRESS=%BIND_ADDRESS%
 echo [OK] HTTPS_PORT=%HTTPS_PORT%
 echo [OK] HTTP_PORT=%HTTP_PORT%
+echo [OK] PORT=%APP_PORT% ^(added only where it was missing^)
 echo [OK] Written to .env.local and .env.production
 
 
