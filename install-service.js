@@ -16,6 +16,31 @@ const WINSW = fs.existsSync(path.join(ROOT, "bin", "winsw.exe"))
   ? path.join(ROOT, "bin", "winsw.exe")
   : path.join(ROOT, "winsw.exe");
 
+// Ports come from the env file the services load. They run with
+// NODE_ENV=production (see createServiceConfig), so server.js and proxy.js
+// read .env.production; .env.local is the fallback here.
+function readEnvFile(file) {
+  const out = {};
+  const p = path.join(ROOT, file);
+  if (!fs.existsSync(p)) return out;
+  for (const raw of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
+    const line = raw.replace(/^\uFEFF/, "").trim();
+    if (!line || line.startsWith("#")) continue;
+    const i = line.indexOf("=");
+    if (i < 1) continue;
+    let val = line.slice(i + 1).trim();
+    if (/^(["']).*\1$/.test(val)) val = val.slice(1, -1);
+    else val = val.replace(/\s+#.*$/, "").trim();
+    out[line.slice(0, i).trim()] = val;
+  }
+  return out;
+}
+const PROD_ENV = readEnvFile(".env.production");
+const LOCAL_ENV = readEnvFile(".env.local");
+const envValue = (key) => PROD_ENV[key] || LOCAL_ENV[key] || "";
+const APP_PORT = envValue("PORT");
+const HTTPS_PORT = envValue("HTTPS_PORT") || "443";
+
 function run(cmd, silent = false) {
   try {
     execSync(cmd, {
@@ -37,6 +62,18 @@ if (!fs.existsSync(logsDir)) {
 
 console.log("DSA Payroll -- Windows Service Installer (WinSW)");
 console.log("================================================");
+console.log(
+  `[Env] App port: ${APP_PORT || "NOT SET"}   HTTPS port: ${HTTPS_PORT}`,
+);
+if (!fs.existsSync(path.join(ROOT, ".env.production"))) {
+  console.warn(
+    "[Env] WARNING: .env.production not found. The services run with NODE_ENV=production and read that file.",
+  );
+} else if (!PROD_ENV.PORT) {
+  console.warn(
+    "[Env] WARNING: PORT is not set in .env.production, which the app service reads. Add PORT=<port> there (setup.bat does this).",
+  );
+}
 
 function ensureWinSW() {
   if (fs.existsSync(WINSW)) {
@@ -222,7 +259,7 @@ async function installService({ id, name, description, script }) {
   const appOk = await installService({
     id: "DsaPayroll-App",
     name: "DSA Payroll App",
-    description: "DSA Payroll Express server (port 7070)",
+    description: `DSA Payroll Express server (port ${APP_PORT || "not set"})`,
     script: path.join(ROOT, "server.js"),
   });
 
@@ -230,7 +267,7 @@ async function installService({ id, name, description, script }) {
   const proxyOk = await installService({
     id: "DsaPayroll-Proxy",
     name: "DSA Payroll Proxy",
-    description: "DSA Payroll HTTPS proxy (port 443)",
+    description: `DSA Payroll HTTPS proxy (port ${HTTPS_PORT})`,
     script: path.join(ROOT, "proxy.js"),
   });
 

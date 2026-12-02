@@ -69,7 +69,8 @@ npm install --omit=dev
 
 `setup.bat` self-elevates and will:
 
-1. Stop existing DSA services, free ports 7070 / 443 / 80
+1. Stop existing DSA services and free the app port (`PORT` from `.env.production`,
+   else `.env.local`; it asks, default 7070, and writes it if neither has one), 443 and 80
 2. Detect the active adapter, IP and gateway
 3. Ask for bind mode (localhost vs LAN `0.0.0.0`)
 4. Ask for a `.local` domain (e.g. `dsapayroll.local`) and write env vars
@@ -82,8 +83,8 @@ npm install --omit=dev
 
 | Service | Script | Purpose |
 | --- | --- | --- |
-| `DsaPayroll-App` | `server.js` | Express app on port 7070 |
-| `DsaPayroll-Proxy` | `proxy.js` | HTTPS 443 → app, HTTP 80 → redirect |
+| `DsaPayroll-App` | `server.js` | Express app on `PORT` from the env file |
+| `DsaPayroll-Proxy` | `proxy.js` | HTTPS (`HTTPS_PORT`, usually 443) → app, HTTP (`HTTP_PORT`) → redirect |
 | `DsaPayroll-Watcher` | `watcher.js` | Restarts the app on backend file changes |
 | `DsaPayroll-mDNS` | `mdns.js` | Advertises the `.local` domain on the LAN |
 
