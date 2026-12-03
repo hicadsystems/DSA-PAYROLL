@@ -11,6 +11,8 @@
  * Stored formats accepted at login: argon2, legacy md5 / ASP.NET PBKDF2,
  * and legacy plaintext. Any non-argon2 password that verifies is rehashed
  * to argon2 on the spot, so plaintext rows disappear as people log in.
+ * Payroll users may also sign in with their payroll password (users table);
+ * it is saved to hr_employees.password the first time if none is set.
  *
  * Routes:
  *   POST /auth/pre-login              ← replaces /users/pre-login
@@ -230,6 +232,51 @@ router.post("/pre-login", async (req, res) => {
             console.error(`Rehash failed for ${user_id}:`, err);
           }
         }
+      }
+    }
+
+    // ── 1c. Payroll password (users table) ───────────────────
+    // Payroll staff already sign in to the payroll with the password kept
+    // in `users`, and most have never set a self-service password, so accept
+    // that one too (same rules as the payroll login: active, not expired).
+    // If no self-service password is set yet, save it as one (argon2) so
+    // "Change password" on the staff dashboard works with it.
+    if (!authMethod) {
+      try {
+        const [uRows] = await pool.query(
+          "SELECT password, status, expiry_date FROM users WHERE user_id = ? LIMIT 1",
+          [user_id],
+        );
+        const u = uRows[0];
+        let expired = false;
+        if (u && u.expiry_date) {
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          expired = new Date(u.expiry_date) < today;
+        }
+        if (
+          u &&
+          u.password &&
+          String(u.status || "").toLowerCase() === "active" &&
+          !expired &&
+          plaintextEquals(credential, u.password)
+        ) {
+          authMethod = "password";
+          if (!emp.password) {
+            try {
+              const hashed = await hashPassword(credential);
+              await pool.query(
+                "UPDATE hr_employees SET password = ?, password_changed_at = NOW() WHERE Empl_ID = ?",
+                [hashed, user_id],
+              );
+            } catch (err) {
+              // Non-fatal: the user still authenticated.
+              console.error(`[pre-login] ${user_id}: saving password failed:`, err);
+            }
+          }
+        }
+      } catch (err) {
+        console.error(`[pre-login] ${user_id}: payroll password check failed:`, err);
       }
     }
 

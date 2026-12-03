@@ -466,18 +466,18 @@ class StaffListingReportService {
       const payrollClass = await this.getPayrollClassFromDb(currentDb);
 
       const query = `
-        SELECT DISTINCT 
-          bankbranch as code,
-          bk.branchname as description
-        FROM py_wkemployees
-        LEFT JOIN py_bank bk ON TRIM(LEADING '0' FROM TRIM(bk.bankcode)) = TRIM(LEADING '0' FROM TRIM(Bankcode))
-                            AND TRIM(LEADING '0' FROM TRIM(bk.branchcode)) = TRIM(LEADING '0' FROM TRIM(bankbranch))
-        WHERE bankbranch IS NOT NULL AND bankbranch != ''
-          AND payrollclass = ?
-          AND (LENGTH(IFNULL(DateLeft, '')) = 0 
-            OR (LENGTH(IFNULL(DateLeft, '')) = 8 AND STR_TO_DATE(DateLeft, '%Y%m%d') > CURDATE()))
-          AND LENGTH(IFNULL(exittype, '')) = 0
-        ORDER BY bankbranch
+        SELECT DISTINCT
+          we.bankbranch AS code,
+          bk.branchname AS description
+        FROM py_wkemployees we
+        LEFT JOIN py_bank bk ON TRIM(LEADING '0' FROM TRIM(bk.bankcode)) = TRIM(LEADING '0' FROM TRIM(we.Bankcode))
+                            AND TRIM(LEADING '0' FROM TRIM(bk.branchcode)) = TRIM(LEADING '0' FROM TRIM(we.bankbranch))
+        WHERE we.bankbranch IS NOT NULL AND we.bankbranch != ''
+          AND we.payrollclass = ?
+          AND (LENGTH(IFNULL(we.DateLeft, '')) = 0
+            OR (LENGTH(IFNULL(we.DateLeft, '')) = 8 AND STR_TO_DATE(we.DateLeft, '%Y%m%d') > CURDATE()))
+          AND LENGTH(IFNULL(we.exittype, '')) = 0
+        ORDER BY we.bankbranch
       `;
 
       const [rows] = await pool.query(query, [payrollClass]);
