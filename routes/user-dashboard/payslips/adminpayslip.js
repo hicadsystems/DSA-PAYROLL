@@ -13,11 +13,11 @@ const router = express.Router();
 const archiver = require("archiver");
 const pool = require("../../../config/db");
 const verifyToken = require("../../../middware/authentication");
-const { isSuperAdmin } = require("../../../lib/superAdmin");
+const { isSuperAdmin, refresh: refreshSuperAdmin } = require("../../../lib/superAdmin");
 const engine = require("./payslip.engine");
 
 // Who may search for and generate other personnel's payslips: a super admin
-// (SUPER_ADMIN_ROLES in .env), plus any
+// (lib/superAdmin.js), plus any
 // payroll role that Role Permissions lets see Reports > Payslips (or
 // Consolidated Payslips) in the payroll dashboard. The payslip page asks
 // /access to decide whether to show its Admin tab, so both agree.
@@ -26,6 +26,7 @@ const PAYSLIP_MENU_KEYS = ["pay-slips", "consolidated-payslip"];
 async function isPayslipAdmin(req) {
   const role = String(req.user_role || "").trim();
   if (!role) return false; // personnel who are not payroll users
+  await refreshSuperAdmin();
   if (isSuperAdmin(req)) return true;
   try {
     const db = "`" + String(pool.getMasterDb()).replace(/`/g, "``") + "`";

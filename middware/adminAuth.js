@@ -18,7 +18,8 @@
 // not from the login token, so taking a role away, or suspending someone,
 // takes effect at once here.
 //
-// Super-admin roles (SUPER_ADMIN_ROLES, lib/superAdmin.js) are protected:
+// Super-admin roles (ticked in Role Management, else SUPER_ADMIN_ROLES in
+// .env; lib/superAdmin.js) are protected:
 // only a super admin may give someone one, change or delete a super admin's
 // account, create, rename or delete a super-admin role, or change its
 // permissions. Without that, anyone who manages users could make themselves
@@ -28,7 +29,7 @@
 // ============================================================================
 
 const pool = require("../config/db");
-const { isSuperAdminRole } = require("../lib/superAdmin");
+const { isSuperAdminRole, refresh: refreshSuperAdmin } = require("../lib/superAdmin");
 
 function deny(res, status, msg) {
   return res.status(status).json({ success: false, error: msg, message: msg });
@@ -74,6 +75,7 @@ async function adminAccess(req, keys) {
   }
   const role = await currentRole(req);
   if (!role) return { role: null, superAdmin: false, allowed: false, reason: "inactive" };
+  await refreshSuperAdmin();
   const superAdmin = isSuperAdminRole(role);
   const allowed = superAdmin || (await roleHasMenu(role, keys));
   return { role, superAdmin, allowed, reason: allowed ? null : "menu" };

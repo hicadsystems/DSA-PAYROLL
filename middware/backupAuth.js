@@ -6,8 +6,9 @@
 //
 //   requireMenu(key)    the user's role has that menu (database-backup or
 //                       database-restore), or is a super admin
-//   isSuperAdmin(req)   the overall admin role, SUPER_ADMIN_ROLES in .env
-//                       (lib/superAdmin.js). Only a super admin may restore
+//   isSuperAdmin(req)   the overall admin role: ticked in Role Management,
+//                       else SUPER_ADMIN_ROLES in .env (lib/superAdmin.js).
+//                       Only a super admin may restore
 //                       master data (personnel, users, roles, lookups),
 //                       because that changes every payroll class.
 //
@@ -15,7 +16,7 @@
 // ============================================================================
 
 const pool = require("../config/db");
-const { isSuperAdmin } = require("../lib/superAdmin");
+const { isSuperAdmin, refresh: refreshSuperAdmin } = require("../lib/superAdmin");
 
 const CACHE_MS = 60 * 1000;
 const cache = new Map(); // "role|menu" → { ok, at }
@@ -50,6 +51,7 @@ function requireMenu(menuKey) {
           .status(403)
           .json({ success: false, error: "Log in to a payroll class first." });
       }
+      await refreshSuperAdmin();
       if (isSuperAdmin(req)) return next();
       const role = roleOf(req);
       if (role && (await roleHasMenu(role, menuKey))) return next();
