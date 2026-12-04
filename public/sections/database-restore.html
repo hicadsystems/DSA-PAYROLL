@@ -540,9 +540,15 @@
                    hold data every payroll class uses (personnel, users, roles, lookups...). Restoring any of them is a
                    master restore: only a super admin can do it, and every class is closed to users while it runs.</p>`
                 : "";
+            const codeNote = db.items.some((it) => it.runsCode)
+                ? `<p class="text-xs text-yellow-800 mb-2">Items marked <span class="px-1 rounded bg-yellow-100">program code</span>
+                   (stored procedures, scheduled events, tables with triggers) are part of the payroll program, so they are not
+                   ticked. Restoring an old copy undoes fixes made since the backup. Only a super admin can restore them.</p>`
+                : "";
             const rows = db.items.map((it) => {
                 const flags = [];
                 if (it.affectsAllClasses) flags.push('<span class="px-1 rounded bg-red-100 text-red-700">all classes</span>');
+                if (it.runsCode) flags.push('<span class="px-1 rounded bg-yellow-100 text-yellow-800" title="Part of the payroll program. An old copy undoes fixes made since the backup.">program code</span>');
                 if (it.kind === "table" && it.hasData && !it.hasStructure) flags.push('<span class="px-1 rounded bg-gray-100">data only</span>');
                 if (it.kind === "table" && it.hasStructure && !it.hasData) flags.push('<span class="px-1 rounded bg-gray-100">no rows</span>');
                 return `
@@ -550,7 +556,8 @@
                     class="flex items-center gap-2 py-1 px-1 hover:bg-gray-50 rounded text-sm cursor-pointer">
                     <input type="checkbox" class="item-check" data-db="${esc(db.name)}" data-key="${esc(it.key)}"
                         data-name="${esc(it.name)}" data-triggers="${Number(it.liveTriggers) || 0}"
-                        data-all="${it.affectsAllClasses ? 1 : 0}" ${it.affectsAllClasses ? "" : "checked"}>
+                        data-all="${it.affectsAllClasses ? 1 : 0}" data-code="${it.runsCode ? 1 : 0}"
+                        ${it.affectsAllClasses || it.runsCode ? "" : "checked"}>
                     <span class="flex-1 truncate" title="${esc(it.name)}">${esc(it.name)}</span>
                     <span class="text-xs flex gap-1">${flags.join("")}</span>
                     <span class="text-xs text-gray-500 w-20 text-right">${esc(KIND[it.kind] || it.kind)}</span>
@@ -567,6 +574,7 @@
                     </span>
                 </div>
                 ${note}
+                ${codeNote}
                 <div class="max-h-60 overflow-y-auto">${rows || '<p class="text-sm text-gray-500">Nothing in this database.</p>'}</div>
             </div>`;
         }
@@ -597,17 +605,20 @@
             let count = 0;
             let master = false;
             const withTriggers = [];
+            const code = [];
+            const replace = this.mode() === "replace";
             this.$("databasesBox").querySelectorAll("input.item-check:checked").forEach((c) => {
                 (items[c.dataset.db] = items[c.dataset.db] || []).push(c.dataset.key);
                 count++;
                 if (c.dataset.all === "1") master = true;
                 if (Number(c.dataset.triggers) > 0) withTriggers.push(c.dataset.name);
+                if (replace && c.dataset.code === "1") code.push(c.dataset.name);
             });
-            return { items, count, master, withTriggers };
+            return { items, count, master, withTriggers, code };
         }
 
         updateSummary() {
-            const { count, master, withTriggers } = this.selection();
+            const { count, master, withTriggers, code } = this.selection();
             const box = this.$("selectionSummary");
             const btn = this.$("startRestore");
             const parts = [`<b>${count}</b> item(s) ticked.`];
@@ -621,10 +632,15 @@
                 parts.push('<span class="text-red-700 font-semibold">This is a master restore: it changes data every payroll class uses, and every class is closed to users while it runs.</span>');
                 if (!this.superAdmin) parts.push('<span class="text-red-700">Only a super admin can do a master restore. Untick the items marked "all classes".</span>');
             }
+            if (code.length) {
+                parts.push(this.superAdmin
+                    ? `<span class="text-yellow-800 font-semibold">You ticked program code (${code.map(esc).join(", ")}). The versions in this backup replace the current ones, undoing any fixes made since the backup.</span>`
+                    : `<span class="text-red-700">Only a super admin can restore program code. Untick: ${code.map(esc).join(", ")}.</span>`);
+            }
             parts.push("A safety backup of the current data is taken first.");
             box.innerHTML = parts.join(" ");
-            box.className = `text-sm p-2 rounded border ${master ? "bg-red-50 border-red-300" : "bg-gray-50"}`;
-            btn.disabled = count === 0 || (master && !this.superAdmin);
+            box.className = `text-sm p-2 rounded border ${master || (code.length && !this.superAdmin) ? "bg-red-50 border-red-300" : "bg-gray-50"}`;
+            btn.disabled = count === 0 || ((master || code.length > 0) && !this.superAdmin);
         }
 
         // ── Confirm and run ─────────────────────────────────────────────
@@ -657,6 +673,9 @@
                     "Changes made since then in any class to those tables are lost. Every class is closed to users until the restore finishes.</p>");
             } else {
                 body.push(`<p>Users of ${esc(m.targetClassName)} cannot work until the restore finishes. Other classes are not affected.</p>`);
+            }
+            if (sel.code.length) {
+                body.push(`<p class="text-yellow-800">Program code is replaced by the backup's versions (${sel.code.map(esc).join(", ")}). Fixes made since the backup are undone.</p>`);
             }
             if (this.mode() === "merge" && sel.withTriggers.length) {
                 body.push(`<p class="text-amber-700">Triggers on ${sel.withTriggers.map(esc).join(", ")} will run for every row added.</p>`);
@@ -780,6 +799,7 @@
                     const extra = [
                         e.mode ? `${esc(e.mode)}` : "",
                         e.masterRestore ? '<span class="text-red-600">master restore</span>' : "",
+                        e.codeRestored && e.codeRestored.length ? '<span class="text-yellow-800">program code</span>' : "",
                         Array.isArray(e.items) ? `${e.items.length} item(s)` : "",
                         e.userName ? `by ${esc(e.userName)}` : "",
                     ].filter(Boolean).join(" • ");

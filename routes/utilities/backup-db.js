@@ -9,9 +9,12 @@
 //   - Download/delete only reach this class's own backup files.
 //   - Schedules are kept in backups/schedules.json, so a restart keeps them,
 //     and each class has its own.
+//   - Manual backups run as background jobs the page polls; downloads use
+//     single-use links streamed straight to disk.
 // ============================================================================
 
 const fs = require("fs");
+const crypto = require("crypto");
 const path = require("path");
 const express = require("express");
 const cron = require("node-cron");
@@ -126,7 +129,36 @@ router.get("/database", ...canBackup, async (req, res) => {
   }
 });
 
-/* POST /backup/mysql   { backupType, compression, storage } */
+// ----------------------------------------------------------------------------
+// Manual backups run in the background: the request returns a job id at once
+// and the page polls it, so a long backup is never cut off by a proxy
+// timeout (Cloudflare drops requests that wait more than ~100 s).
+// ----------------------------------------------------------------------------
+const JOB_TTL_MS = 60 * 60 * 1000;
+const backupJobs = new Map(); // jobId → job
+
+setInterval(() => {
+  for (const [id, j] of backupJobs) {
+    if (j.finishedAt && Date.now() - j.finishedAt > JOB_TTL_MS) backupJobs.delete(id);
+  }
+}, 10 * 60 * 1000).unref();
+
+function jobView(j) {
+  return {
+    jobId: j.id,
+    status: j.status, // running | done | failed
+    class_name: j.className,
+    startedAt: j.startedAt,
+    finishedAt: j.finishedAt,
+    bytes: j.bytes,
+    filename: j.filename,
+    size: j.size,
+    databases: j.databases,
+    error: j.error,
+  };
+}
+
+/* POST /backup/mysql   { backupType, compression, storage }  →  { jobId } */
 router.post("/backup/mysql", ...canBackup, async (req, res) => {
   const { backupType = "full", compression = false, storage = "local" } = req.body || {};
   if (!BACKUP_TYPES.has(backupType)) {
@@ -136,7 +168,26 @@ router.post("/backup/mysql", ...canBackup, async (req, res) => {
   try {
     const cls = await classOf(req);
     op = maintenance.acquire({ kind: "backup", label: `Backup of ${cls.name}`, by: userOf(req) });
-    const r = await createBackup({
+    const job = {
+      id: crypto.randomUUID(),
+      userId: String(req.user_id),
+      classDb: cls.db,
+      className: cls.name,
+      status: "running",
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      bytes: 0,
+      filename: null,
+      size: null,
+      databases: null,
+      error: null,
+    };
+    backupJobs.set(job.id, job);
+    res.json({ success: true, ...jobView(job) });
+
+    const lock = op;
+    op = null; // released by the job below
+    createBackup({
       classDb: cls.db,
       className: cls.name,
       backupType,
@@ -144,20 +195,42 @@ router.post("/backup/mysql", ...canBackup, async (req, res) => {
       storage: storage === "cloud" ? "cloud" : "local",
       purpose: "manual",
       user: userOf(req),
-    });
-    res.json({
-      success: true,
-      message: "Backup completed successfully",
-      filename: r.filename,
-      size: r.size,
-      databases: r.databases,
-      class_name: cls.name,
-    });
+      onProgress: (n) => (job.bytes = n),
+    })
+      .then((r) => {
+        Object.assign(job, { status: "done", filename: r.filename, size: r.size, databases: r.databases });
+      })
+      .catch((err) => {
+        console.error("Backup failed:", err.message);
+        Object.assign(job, { status: "failed", error: err.message || "Backup failed." });
+      })
+      .finally(() => {
+        job.finishedAt = Date.now();
+        maintenance.release(lock.id);
+      });
   } catch (err) {
-    sendError(res, err, "Backup failed.");
-  } finally {
     if (op) maintenance.release(op.id);
+    sendError(res, err, "Backup failed.");
   }
+});
+
+/* GET /backup/job/:id   progress of one of my backups */
+router.get("/backup/job/:id", ...canBackup, (req, res) => {
+  const j = backupJobs.get(req.params.id);
+  if (!j || j.userId !== String(req.user_id) || j.classDb !== req.current_class) {
+    return res.status(404).json({ success: false, error: "Backup not found." });
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ success: true, ...jobView(j) });
+});
+
+/* GET /backup/jobs   my backups of this class still running (to resume the page) */
+router.get("/backup/jobs", ...canBackup, (req, res) => {
+  const mine = [...backupJobs.values()].filter(
+    (j) => j.userId === String(req.user_id) && j.classDb === req.current_class && j.status === "running",
+  );
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ jobs: mine.map(jobView) });
 });
 
 /* POST /backup/schedule   { schedule, backupType, compression, storage } */
@@ -239,6 +312,41 @@ router.get("/backup/stats", ...canBackup, async (req, res) => {
   } catch (err) {
     sendError(res, err, "Could not read backup statistics.");
   }
+});
+
+// ----------------------------------------------------------------------------
+// Downloads. The page asks for a single-use link and lets the browser save
+// the file itself, streamed to disk: nothing is held in memory, and the
+// file never passes through the export job queue.
+// ----------------------------------------------------------------------------
+const LINK_TTL_MS = 2 * 60 * 1000;
+const downloadLinks = new Map(); // ticket → { file, expires }
+
+/* POST /backup/download-link/:filename  →  { url } */
+router.post("/backup/download-link/:filename", ...canBackup, async (req, res) => {
+  try {
+    const cls = await classOf(req);
+    const file = resolveBackupFile(req.params.filename, cls.db, cls.name);
+    if (!file) return res.status(404).json({ success: false, error: "File not found" });
+    for (const [t, l] of downloadLinks) if (l.expires < Date.now()) downloadLinks.delete(t);
+    const ticket = crypto.randomBytes(24).toString("hex");
+    downloadLinks.set(ticket, { file, expires: Date.now() + LINK_TTL_MS });
+    res.json({ success: true, url: `${req.baseUrl}/backup/file/${ticket}` });
+  } catch (err) {
+    sendError(res, err, "Download failed.");
+  }
+});
+
+/* GET /backup/file/:ticket   the link above; works once */
+router.get("/backup/file/:ticket", (req, res) => {
+  const link = downloadLinks.get(req.params.ticket);
+  downloadLinks.delete(req.params.ticket);
+  if (!link || link.expires < Date.now() || !fs.existsSync(link.file)) {
+    return res.status(404).send("This download link has expired. Start the download again from the Backup page.");
+  }
+  res.download(link.file, path.basename(link.file), (err) => {
+    if (err && !res.headersSent) res.status(500).send("Download failed");
+  });
 });
 
 router.get("/backup/download/:filename", ...canBackup, async (req, res) => {

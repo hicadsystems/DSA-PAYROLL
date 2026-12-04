@@ -55,6 +55,7 @@ function classPrefixes(classDb, className) {
  *   storage              local | cloud (folder)
  *   purpose              manual | scheduled | pre-restore
  *   user                 { id, name } for the file header
+ *   onProgress(bytes)    called as the dump is written (uncompressed bytes)
  * Resolves { path, filename, size, databases }.
  */
 async function createBackup({
@@ -66,6 +67,7 @@ async function createBackup({
   storage = "local",
   purpose = "manual",
   user = null,
+  onProgress = null,
 }) {
   if (!classDb) throw new Error("No payroll class selected.");
   if (!BACKUP_TYPES.has(backupType)) throw new Error("Unknown backup type.");
@@ -119,8 +121,15 @@ async function createBackup({
           const proc = spawnTool("mysqldump", cred, args);
           const errText = tailCollector(proc.stderr);
           let tail = Buffer.alloc(0);
+          let dumped = 0;
+          let lastReport = 0;
           proc.stdout.on("data", (c) => {
             tail = Buffer.concat([tail, c]).subarray(-256);
+            dumped += c.length;
+            if (onProgress && Date.now() - lastReport > 1000) {
+              lastReport = Date.now();
+              onProgress(dumped);
+            }
           });
           proc.stdout.pipe(sink);
 

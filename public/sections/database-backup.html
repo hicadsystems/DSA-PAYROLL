@@ -330,6 +330,7 @@
             this.loadBackupHistory();
             this.loadSchedules();
             this.checkConnection();
+            this.resumeRunningJob();
             this.updateStatistics();
         }
 
@@ -423,31 +424,68 @@
         }
 
         async startBackup() {
-            if (this.busy) return;
+            if (this.busy) return this.showProgressModal(); // one is running: show it again
             const backupType = document.getElementById('backupType').value;
             const compression = document.getElementById('compression').checked;
             const storage = document.querySelector('input[name="storage"]:checked').value;
 
             this.busy = true;
             this.showProgressModal();
-            this.simulateProgress();
             try {
                 const { res, data } = await this.api('/api/backup-db/backup/mysql', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ backupType, compression, storage })
                 });
-                this.hideProgressModal();
-                if (!res.ok || !data.success) throw new Error(this.errorText(res, data, 'Backup failed'));
-                this.showSuccessModal('Backup completed successfully!');
-                this.loadBackupHistory();
-                this.updateStatistics();
+                if (!res.ok || !data.jobId) throw new Error(this.errorText(res, data, 'Backup failed'));
+                await this.followJob(data.jobId);
             } catch (error) {
                 this.hideProgressModal();
                 this.showAlertModal('Backup failed: ' + error.message, 'error', 'Backup Error');
             } finally {
                 this.busy = false;
                 this.checkConnection();
+            }
+        }
+
+        /** Poll a backup job until it ends. The backup runs on the server even if this page is closed. */
+        async followJob(jobId) {
+            const text = document.getElementById('progressText');
+            const started = Date.now();
+            for (;;) {
+                await new Promise((r) => setTimeout(r, 2000));
+                if (!document.getElementById('progressText')) return; // left the page
+                const { res, data } = await this.api(`/api/backup-db/backup/job/${encodeURIComponent(jobId)}`);
+                if (res.status === 503) continue; // a restore elsewhere: keep waiting
+                if (!res.ok) throw new Error(this.errorText(res, data, 'Lost track of the backup. Check the history in a moment.'));
+                if (data.status === 'done') {
+                    this.hideProgressModal();
+                    this.showSuccessModal(`Backup completed (${this.formatFileSize(data.size || 0)})`);
+                    this.loadBackupHistory();
+                    this.updateStatistics();
+                    return;
+                }
+                if (data.status === 'failed') throw new Error(data.error || 'Backup failed');
+                const mins = Math.floor((Date.now() - started) / 60000);
+                text.textContent = `Backing up... ${this.formatFileSize(data.bytes || 0)} exported` +
+                    (mins ? ` (${mins} min)` : '');
+            }
+        }
+
+        /** Re-open the progress window for a backup this user started earlier. */
+        async resumeRunningJob() {
+            const { res, data } = await this.api('/api/backup-db/backup/jobs').catch(() => ({ res: { ok: false }, data: {} }));
+            const job = res.ok && data.jobs && data.jobs[0];
+            if (!job || this.busy) return;
+            this.busy = true;
+            this.showProgressModal();
+            try {
+                await this.followJob(job.jobId);
+            } catch (error) {
+                this.hideProgressModal();
+                this.showAlertModal('Backup failed: ' + error.message, 'error', 'Backup Error');
+            } finally {
+                this.busy = false;
             }
         }
 
@@ -562,21 +600,15 @@
 
         async downloadBackup(filename) {
             try {
-                const response = await auth.fetchWithAuth(`/api/backup-db/backup/download/${encodeURIComponent(filename)}`);
-                if (!response.ok) {
-                    let data = {};
-                    try { data = await response.json(); } catch { }
-                    throw new Error(this.errorText(response, data, 'Download failed'));
-                }
-                const blob = await response.blob();
-                const url = window.URL.createObjectURL(blob);
+                const { res, data } = await this.api(`/api/backup-db/backup/download-link/${encodeURIComponent(filename)}`, { method: 'POST' });
+                if (!res.ok || !data.url) throw new Error(this.errorText(res, data, 'Download failed'));
+                // The browser saves the file itself (streamed to disk, any size).
                 const a = document.createElement('a');
-                a.href = url;
+                a.href = data.url;
                 a.download = filename;
                 document.body.appendChild(a);
                 a.click();
-                document.body.removeChild(a);
-                window.URL.revokeObjectURL(url);
+                a.remove();
             } catch (error) {
                 this.showAlertModal('Download failed: ' + error.message, 'error', 'Download Error');
             }
@@ -621,28 +653,6 @@
             const modal = document.getElementById('progressModal');
             modal.classList.add('hidden');
             modal.classList.remove('flex');
-            clearInterval(this.progressTimer);
-        }
-
-        simulateProgress() {
-            const progressText = document.getElementById('progressText');
-            const steps = [
-                'Connecting to database...',
-                'Taking a consistent snapshot...',
-                'Exporting this class...',
-                'Exporting the master database...',
-                'Finishing the backup file...'
-            ];
-            let step = 0;
-            clearInterval(this.progressTimer);
-            this.progressTimer = setInterval(() => {
-                if (step < steps.length) {
-                    progressText.textContent = steps[step++];
-                } else {
-                    clearInterval(this.progressTimer);
-                    progressText.textContent = 'Still working (large databases take a few minutes)...';
-                }
-            }, 1500);
         }
 
         // ── Success Modal ───────────────────────────────────────────────────

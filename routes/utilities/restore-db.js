@@ -19,6 +19,8 @@
 //   - Restoring master data (personnel, users, roles, lookups, or anything
 //     other classes read) is a master restore: super admin only, typed
 //     confirmation, and every class is closed to users while it runs.
+//   - Stored procedures, events and triggers are program code (an old copy
+//     undoes later fixes): super admin only, and never ticked by default.
 //     Any other restore closes only this class.
 //   - One backup or restore at a time; running database work is given time
 //     to finish first.
@@ -264,6 +266,10 @@ async function buildManifest(analysis, { target, master, names, label }) {
             hasStructure: it.hasStructure,
             liveTriggers:
               it.kind === "table" ? liveTriggers.get(`${d.name}|${String(it.name).toLowerCase()}`) || 0 : 0,
+            hasTriggers: it.kind === "table" && it.hasTriggers && it.hasStructure,
+            // Stored procedures, events and triggers are program code: an
+            // old copy undoes later fixes. Super admin only (see /restore).
+            runsCode: it.kind === "routines" || it.kind === "events" || (it.kind === "table" && it.hasTriggers && it.hasStructure),
             shared: sharedItem,
             // Restoring it changes data other classes use (or another class's data).
             affectsAllClasses: isMaster && (sharedItem || target !== master),
@@ -525,6 +531,16 @@ router.post("/restore", ...canRestore, async (req, res) => {
 
   const master = p.manifest.master;
   const masterRestore = chosen.some((c) => c.affectsAllClasses);
+  // Merge mode leaves procedures, events and triggers as they are.
+  const code = mode === "replace" ? chosen.filter((c) => c.runsCode) : [];
+  if (code.length && !isSuperAdmin(req)) {
+    return fail(
+      res,
+      403,
+      "Stored procedures, scheduled events and tables with triggers are part of the payroll program. " +
+        `Only a super admin can restore them. Untick: ${code.map((c) => c.name).join(", ")}.`,
+    );
+  }
   if (masterRestore) {
     if (!isSuperAdmin(req)) {
       return fail(res, 403, "Restoring master data changes every payroll class. Only a super admin can do this.");
@@ -573,6 +589,7 @@ router.post("/restore", ...canRestore, async (req, res) => {
     class_name: className,
     mode,
     masterRestore,
+    codeRestored: code.map((c) => c.name),
     items: chosen.map((c) => `${c.db === target ? "" : c.className + ": "}${c.name}`),
     userId: user.id,
     userName: user.name,
