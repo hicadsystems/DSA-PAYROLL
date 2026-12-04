@@ -5,9 +5,10 @@
 // and restore call checks the role itself.
 //
 //   requireMenu(key)    the user's role has that menu (database-backup or
-//                       database-restore), or is a backup super admin
-//   isSuperAdmin(req)   role listed in BACKUP_ADMIN_ROLES (.env, comma list,
-//                       default "HICAD"). Only a super admin may restore
+//                       database-restore), or is a super admin
+//   isSuperAdmin(req)   the overall admin role: ticked in Role Management,
+//                       else SUPER_ADMIN_ROLES in .env (lib/superAdmin.js).
+//                       Only a super admin may restore
 //                       master data (personnel, users, roles, lookups),
 //                       because that changes every payroll class.
 //
@@ -15,25 +16,13 @@
 // ============================================================================
 
 const pool = require("../config/db");
+const { isSuperAdmin, refresh: refreshSuperAdmin } = require("../lib/superAdmin");
 
 const CACHE_MS = 60 * 1000;
 const cache = new Map(); // "role|menu" → { ok, at }
 
 function roleOf(req) {
   return String(req.user_role || "").trim();
-}
-
-function superAdminRoles() {
-  const v = process.env.BACKUP_ADMIN_ROLES;
-  return String(v == null || v === "" ? "HICAD" : v)
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-}
-
-function isSuperAdmin(req) {
-  const r = roleOf(req).toLowerCase();
-  return !!r && superAdminRoles().includes(r);
 }
 
 async function roleHasMenu(role, menuKey) {
@@ -62,6 +51,7 @@ function requireMenu(menuKey) {
           .status(403)
           .json({ success: false, error: "Log in to a payroll class first." });
       }
+      await refreshSuperAdmin();
       if (isSuperAdmin(req)) return next();
       const role = roleOf(req);
       if (role && (await roleHasMenu(role, menuKey))) return next();
@@ -83,4 +73,4 @@ function clearCache() {
   cache.clear();
 }
 
-module.exports = { requireMenu, isSuperAdmin, superAdminRoles, clearCache };
+module.exports = { requireMenu, isSuperAdmin, clearCache };

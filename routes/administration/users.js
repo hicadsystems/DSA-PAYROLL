@@ -9,9 +9,32 @@ const jwt = require("jsonwebtoken");
 const JWT_SECRET = process.env.JWT_SECRET;
 const verifyToken = require("../../middware/authentication");
 const maintenance = require("../../lib/maintenance");
+const {
+  requireAdminMenu,
+  adminAccess,
+  denySuperAdmin,
+  canonicalRole,
+  sameUser,
+  deny,
+  REASONS,
+} = require("../../middware/adminAuth");
+
+// Access (middware/adminAuth.js): listing, creating, editing and deleting
+// users needs the Create User or Control User menu. Anyone may read their
+// own account and change their own name, email and phone (Settings). Only a
+// super admin may give someone a super-admin role or change a super admin's
+// account. Passwords and login tokens are never sent back.
+const USER_MENUS = ["create-user", "control-user"];
+
+/** A users row without its password or login token. */
+function publicUser(row) {
+  if (!row) return row;
+  const { token, password, ...rest } = row;
+  return rest;
+}
 
 // GET /api/users/employee/:id for fullname autofill on user creation (payroll only)
-router.get("/employee/:id", verifyToken, async (req, res) => {
+router.get("/employee/:id", verifyToken, requireAdminMenu(...USER_MENUS), async (req, res) => {
   const [rows] = await pool.query(
     "SELECT Empl_ID, Title, Surname, OtherName, email, gsm_number FROM hr_employees WHERE Empl_ID = ? LIMIT 1",
     [req.params.id],
@@ -297,12 +320,12 @@ router.post("/login", async (req, res) => {
 });
 
 //  Get all users
-router.get("/", verifyToken, async (req, res) => {
+router.get("/", verifyToken, requireAdminMenu(...USER_MENUS), async (req, res) => {
   try {
     const [rows] = await pool.query(`
       SELECT * FROM users ORDER BY full_name ASC
     `);
-    res.json(rows);
+    res.json(rows.map(publicUser));
   } catch (err) {
     console.error("❌ Error fetching users:", err);
     res.status(500).json({ error: "Database error" });
@@ -312,6 +335,10 @@ router.get("/", verifyToken, async (req, res) => {
 // Get single user by ID
 router.get("/:id", verifyToken, async (req, res) => {
   try {
+    if (!sameUser(req.params.id, req.user_id)) {
+      const access = await adminAccess(req, USER_MENUS);
+      if (!access.allowed) return deny(res, 403, REASONS[access.reason]);
+    }
     const [rows] = await pool.query(
       `
       SELECT * FROM users u
@@ -324,7 +351,7 @@ router.get("/:id", verifyToken, async (req, res) => {
       return res.status(404).json({ error: "User not found" });
     }
 
-    res.json(rows[0]);
+    res.json(publicUser(rows[0]));
   } catch (err) {
     console.error("❌ Error fetching user:", err);
     res.status(500).json({ error: "Database error" });
@@ -332,18 +359,18 @@ router.get("/:id", verifyToken, async (req, res) => {
 });
 
 //  Create user
-router.post("/", verifyToken, async (req, res) => {
+router.post("/", verifyToken, requireAdminMenu(...USER_MENUS), async (req, res) => {
   const {
     user_id,
     fullName,
     payroll_class,
     email,
-    role,
     status,
     phone,
     password,
     expiryDate,
   } = req.body;
+  let { role } = req.body;
 
   try {
     // Required field validation
@@ -353,6 +380,12 @@ router.post("/", verifyToken, async (req, res) => {
           "User ID, Payroll Class, full name, email, and role are required",
       });
     }
+
+    const known = await canonicalRole(role);
+    if (!known)
+      return res.status(400).json({ error: `There is no role called "${role}".` });
+    if (denySuperAdmin(req, res, "give someone a super-admin role", role, known)) return;
+    role = known;
 
     // Password validation — the column is NOT NULL, so guard before the INSERT
     if (!password || String(password).trim().length < 6) {
@@ -413,18 +446,36 @@ router.post("/", verifyToken, async (req, res) => {
 
 // Update user
 router.put("/:user_id", verifyToken, async (req, res) => {
-  const {
-    payroll_class,
-    full_name,
-    email,
-    user_role,
-    status,
-    phone_number,
-    password,
-    expiry_date,
-  } = req.body;
+  const { full_name, email, phone_number } = req.body;
+  let { payroll_class, user_role, status, password, expiry_date } = req.body;
 
   try {
+    // Control User (or a super admin) may edit anyone. Without it, users may
+    // only change their own name, email and phone (Settings sends the other
+    // fields back read-only; they are ignored).
+    const access = await adminAccess(req, ["control-user"]);
+    if (!access.allowed) {
+      if (!sameUser(req.params.user_id, req.user_id) || access.reason !== "menu")
+        return deny(res, 403, REASONS[access.reason]);
+      payroll_class = user_role = status = password = expiry_date = undefined;
+    } else {
+      req.admin = access;
+      const [cur] = await pool.query(
+        "SELECT user_role FROM users WHERE user_id = ? LIMIT 1",
+        [req.params.user_id],
+      );
+      if (!cur.length) return res.status(404).json({ error: "User not found" });
+      const currentRole = cur[0].user_role;
+      if (denySuperAdmin(req, res, "change a super admin's account", currentRole)) return;
+      if (typeof user_role !== "undefined" && String(user_role).trim() !== String(currentRole || "").trim()) {
+        const known = await canonicalRole(user_role);
+        if (!known)
+          return res.status(400).json({ error: `There is no role called "${user_role}".` });
+        if (denySuperAdmin(req, res, "give someone a super-admin role", user_role, known)) return;
+        user_role = known;
+      }
+    }
+
     // Status validation if provided
     if (typeof status !== "undefined") {
       const validStatuses = ["active", "inactive", "suspended"];
@@ -510,7 +561,7 @@ router.put("/:user_id", verifyToken, async (req, res) => {
     const [rows] = await pool.query("SELECT * FROM users WHERE user_id = ?", [
       req.params.user_id,
     ]);
-    res.json({ message: "User updated", user: rows[0] });
+    res.json({ message: "User updated", user: publicUser(rows[0]) });
   } catch (err) {
     console.error("❌ Error updating user:", err);
     res.status(500).json({ error: "Database error" });
@@ -518,8 +569,14 @@ router.put("/:user_id", verifyToken, async (req, res) => {
 });
 
 //  Delete user
-router.delete("/:user_id", verifyToken, async (req, res) => {
+router.delete("/:user_id", verifyToken, requireAdminMenu("control-user"), async (req, res) => {
   try {
+    const [cur] = await pool.query(
+      "SELECT user_role FROM users WHERE user_id = ? LIMIT 1",
+      [req.params.user_id],
+    );
+    if (!cur.length) return res.status(404).json({ error: "User not found" });
+    if (denySuperAdmin(req, res, "delete a super admin's account", cur[0].user_role)) return;
     const [result] = await pool.query("DELETE FROM users WHERE user_id = ?", [
       req.params.user_id,
     ]);

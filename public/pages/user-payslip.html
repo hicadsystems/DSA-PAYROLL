@@ -1229,7 +1229,7 @@
     'use strict';
 
     // ══════════════════════════════════════════════
-    // ADMIN ACCESS — HICAD, or a payroll role allowed to see Payslips in
+    // ADMIN ACCESS — a super admin, or a payroll role allowed to see Payslips in
     // the payroll dashboard (Role Permissions). The server decides; the
     // admin routes check the same thing.
     // ══════════════════════════════════════════════
@@ -1361,9 +1361,7 @@
     });
 
 
-    if (USER_ROLE.toLowerCase() === 'hicad') {
-      showAdminTab();
-    } else if (USER_ROLE && localStorage.getItem('token')) {
+    if (USER_ROLE && localStorage.getItem('token')) {
       fetch('/adm/payslip/access', {
         headers: { 'Authorization': 'Bearer ' + localStorage.getItem('token') }
       })

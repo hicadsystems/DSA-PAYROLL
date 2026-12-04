@@ -41,6 +41,9 @@
     </div>
   </div>
 
+  <!-- Where the super admin comes from (Role Management tick, else .env) -->
+  <p id="superAdminInfo" class="hidden mx-4 mt-2 px-4 py-2 text-sm rounded border bg-yellow-50 border-yellow-200 text-yellow-800"></p>
+
   <!-- Add New Role Form -->
   <div id="roleFormWrap" class="hidden p-4 border-b">
     <form id="roleForm" class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -53,6 +56,13 @@
         <label class="block text-sm font-medium text-gray-700">Role Description*</label>
         <textarea id="roleDesc" required rows="3"
           class="w-full border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-yellow-500"></textarea>
+      </div>
+      <div class="md:col-span-2">
+        <label class="inline-flex items-center gap-2 text-sm font-medium text-gray-700">
+          <input type="checkbox" id="roleSuperAdmin" class="h-4 w-4">
+          Super admin (overall admin of this payroll)
+        </label>
+        <p id="roleSuperAdminNote" class="text-xs text-gray-500 mt-1"></p>
       </div>
       <div class="md:col-span-2 flex justify-end space-x-4 pt-2">
         <button type="button" id="cancelRoleBtn" 
@@ -121,6 +131,42 @@
   const roleNameInput = document.getElementById("roleName");
   const roleDescInput = document.getElementById("roleDesc");
   const saveRoleBtn = document.getElementById("saveRoleBtn");
+  const roleSuperAdminInput = document.getElementById("roleSuperAdmin");
+  const roleSuperAdminNote = document.getElementById("roleSuperAdminNote");
+  const superAdminInfo = document.getElementById("superAdminInfo");
+  let rolesById = {};
+  let superAdminState = { source: "none", roles: [], env: [], you: false };
+
+  function escHtml(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  // Where the super admin comes from, and whether this user may change it
+  async function fetchSuperAdminState() {
+    try {
+      const res = await auth.fetchWithAuth("/roles/super-admin", {
+        headers: { "Authorization": `Bearer ${localStorage.getItem('token')}` }
+      });
+      if (res.ok) superAdminState = await res.json();
+    } catch (e) { /* keep defaults */ }
+    const names = (superAdminState.roles || []).join(", ");
+    let text = "";
+    if (superAdminState.source === "roles") {
+      text = `Super admin: ${names} (ticked below).`;
+    } else if (superAdminState.source === "env") {
+      text = `Super admin: ${names}, from the server's .env file, because no role is ticked as Super admin here. ` +
+        `Once a role is ticked here, .env no longer applies, so tick your own role first.`;
+    } else {
+      text = "No super admin is set: tick a role as Super admin here, or set SUPER_ADMIN_ROLES in the server's .env file.";
+    }
+    superAdminInfo.textContent = text;
+    superAdminInfo.classList.remove("hidden");
+    roleSuperAdminInput.disabled = !superAdminState.you;
+    roleSuperAdminInput.classList.toggle("cursor-not-allowed", !superAdminState.you);
+    roleSuperAdminNote.textContent = superAdminState.you
+      ? "Super admins may restore master data and program code and manage other admins."
+      : "Only a super admin can change this.";
+  }
 
   // Modals
   const confirmModal = document.getElementById("confirmModal");
@@ -153,16 +199,21 @@
 
       // Clear table body
       rolesTableBody.innerHTML = "";
+      rolesById = {};
 
       // Populate from DB
       roles.forEach(role => {
         const row = document.createElement("tr");
         row.className = "border-b hover:bg-gray-50";
         row.dataset.id = role.id;
+        rolesById[role.id] = role;
 
+        const badge = role.super_admin
+          ? `<span class="ml-2 px-2 py-0.5 rounded text-xs font-semibold bg-yellow-100 text-yellow-800">Super admin${role.is_super_admin ? "" : " (.env)"}</span>`
+          : "";
         row.innerHTML = `
-          <td class="px-4 py-2 font-medium">${role.name}</td>
-          <td class="px-4 py-2">${role.description || ""}</td>
+          <td class="px-4 py-2 font-medium">${escHtml(role.name)}${badge}</td>
+          <td class="px-4 py-2">${escHtml(role.description || "")}</td>
           <td class="px-4 py-2 space-x-2">
             <button class="editBtn text-green-600 hover:underline" data-id="${role.id}">Edit</button>
             <button class="deleteBtn text-red-600 hover:underline" data-id="${role.id}">Delete</button>
@@ -196,7 +247,7 @@
           "Content-Type": "application/json",
           "Authorization": `Bearer ${token}`
         },
-        body: JSON.stringify({ name, description: desc })
+        body: JSON.stringify({ name, description: desc, is_super_admin: roleSuperAdminInput.checked })
       });
 
       if (response.ok) {
@@ -204,10 +255,11 @@
         resetForm();
         roleFormWrap.classList.add("hidden");
         editingRoleId = null;
-        fetchRoles();
+        loadPage();
       } else {
         const error = await response.json();
         alert("Error: " + (error.message || "Failed to save role"));
+        fetchSuperAdminState();
       }
     } catch (err) {
       console.error("❌ Failed to save role:", err);
@@ -232,7 +284,7 @@
 
       if (response.ok) {
         showSuccessModal("Role deleted!");
-        fetchRoles();
+        loadPage();
       } else {
         const error = await response.json();
         alert("Error: " + (error.message || "Failed to delete role"));
@@ -247,10 +299,14 @@
   }
 
   // Load roles on page ready
-  if (document.readyState === 'loading') {
-    document.addEventListener("DOMContentLoaded", fetchRoles);
-  } else {
+  function loadPage() {
     fetchRoles();
+    fetchSuperAdminState();
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener("DOMContentLoaded", loadPage);
+  } else {
+    loadPage();
   }
 
   // Toggle form
@@ -281,10 +337,11 @@
 
     if (e.target.classList.contains("editBtn")) {
       const roleId = e.target.dataset.id;
-      const cells = row.querySelectorAll("td");
-      
-      roleNameInput.value = cells[0].textContent;
-      roleDescInput.value = cells[1].textContent;
+      const role = rolesById[roleId] || {};
+
+      roleNameInput.value = role.name || "";
+      roleDescInput.value = role.description || "";
+      roleSuperAdminInput.checked = !!role.is_super_admin;
 
       editingRoleId = roleId;
       roleFormWrap.classList.remove("hidden");
@@ -319,6 +376,7 @@
   function resetForm() {
     roleNameInput.value = "";
     roleDescInput.value = "";
+    roleSuperAdminInput.checked = false;
   }
 
   function showSuccessModal(message) {
