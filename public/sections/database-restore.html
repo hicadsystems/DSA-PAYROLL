@@ -47,11 +47,12 @@
                     </button>
                 </div>
             </div>
+            <div id="operationBanner" class="hidden mt-2 p-2 rounded border border-yellow-400 bg-amber-50 text-yellow-800 text-sm"></div>
         </div>
     </div>
 
     <div class="grid lg:grid-cols-2 gap-3">
-        <!-- Restore Configuration -->
+        <!-- Step 1: choose the file -->
         <div class="rounded-lg border border-slate-700">
             <div class="p-3 border-b border-slate-700">
                 <h2 class="text-xl text-blue-600 font-semibold flex items-center">
@@ -59,45 +60,54 @@
                     Restore Configuration
                 </h2>
             </div>
-            <div class="p-3 space-y-2">
-                <!-- Database Selection -->
+            <div class="p-3 space-y-3">
                 <div>
                     <label class="block text-sm font-medium text-gray-900 mb-2">Payroll Class</label>
                     <select id="restoreDatabaseSelect"
                         class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-gray-100 text-gray-700 cursor-not-allowed"
                         disabled>
-                        <option id="dbNameOption">Loading...</option>
+                        <option>Loading...</option>
                     </select>
+                    <p class="text-xs text-gray-500 mt-1">
+                        A backup can only be restored into the class it was taken from.
+                    </p>
                 </div>
 
-                <!-- File Upload -->
                 <div>
                     <label class="block text-sm font-medium text-gray-900 mb-2">Backup File</label>
-                    <input type="file" id="backupFileInput" accept=".sql', '.dump', '.bak', '.gz', '.zip"
-                        class="w-full p-1 text-sm text-gray-900 border border-slate-600 rounded-lg cursor-pointer bg-transparent focus:outline-none">
+                    <div class="flex gap-4 text-sm mb-2">
+                        <label class="flex items-center gap-1 cursor-pointer">
+                            <input type="radio" name="restoreSource" value="upload" checked> Upload a file
+                        </label>
+                        <label class="flex items-center gap-1 cursor-pointer">
+                            <input type="radio" name="restoreSource" value="server"> A backup on the server
+                        </label>
+                    </div>
+                    <div id="uploadBox">
+                        <input type="file" id="backupFileInput" accept=".sql,.gz"
+                            class="w-full p-1 text-sm text-gray-900 border border-slate-600 rounded-lg cursor-pointer bg-transparent focus:outline-none">
+                        <p class="text-xs text-gray-500 mt-1">A .sql or .sql.gz file made by the Backup page or by mysqldump.</p>
+                    </div>
+                    <div id="serverBox" class="hidden">
+                        <select id="serverBackupSelect"
+                            class="w-full bg-transparent border border-slate-600 rounded-lg px-3 py-2">
+                            <option value="">Loading...</option>
+                        </select>
+                    </div>
                 </div>
 
-                <!-- Restore Mode -->
-                <div>
-                    <label class="block text-sm font-medium text-gray-900 mb-2">Restore Mode</label>
-                    <select id="restoreMode"
-                        class="w-full bg-transparent border border-slate-600 rounded-lg px-3 py-2 focus:ring-2 focus:ring-green-500 focus:border-transparent">
-                        <option value="overwrite">Overwrite Existing Data</option>
-                        <option value="merge">Merge with Existing Data</option>
-                    </select>
-                </div>
-
-                <!-- Action Buttons -->
-                <div class="flex space-x-3 pt-2">
-                    <button id="startRestore"
-                        class="flex-1 bg-green-600 hover:bg-green-700 text-white font-medium py-2 px-4 rounded-lg transition-colors">
-                        <i class="fas fa-upload mr-2"></i>Start Restore
+                <div class="flex space-x-3 pt-1">
+                    <button id="analyzeBtn"
+                        class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors">
+                        <i class="fas fa-search mr-2"></i>Check File
                     </button>
                     <button id="cancelRestore"
                         class="flex-1 bg-amber-100/25 hover:bg-amber-50 text-red-600 font-medium py-2 px-4 rounded-lg transition-colors">
-                        <i class="fas fa-times mr-2"></i>Cancel
+                        <i class="fas fa-times mr-2"></i>Clear
                     </button>
                 </div>
+
+                <div id="problemsBox" class="hidden p-3 rounded border border-red-500 bg-red-50 text-red-700 text-sm"></div>
             </div>
         </div>
 
@@ -110,9 +120,53 @@
                 </h2>
             </div>
             <div class="p-3">
-                <div id="restoreHistory" class="space-y-3 max-h-96 overflow-y-auto">
-                    <!-- Restore entries will be populated here -->
+                <div id="restoreHistory" class="space-y-3 max-h-96 overflow-y-auto"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Step 2: what to restore -->
+    <div id="manifestPanel" class="hidden rounded-lg border border-slate-700 mt-3">
+        <div class="p-3 border-b border-slate-700 flex flex-wrap gap-2 items-center justify-between">
+            <h2 class="text-xl text-blue-600 font-semibold flex items-center">
+                <i class="fas fa-list-check mr-2 text-black"></i>
+                What to Restore
+            </h2>
+            <input id="itemFilter" type="search" placeholder="Find a table..."
+                class="border border-slate-300 rounded px-2 py-1 text-sm w-56">
+        </div>
+        <div class="p-3 space-y-3">
+            <div id="fileInfo" class="text-sm text-gray-700"></div>
+            <div id="warningsBox" class="hidden p-2 rounded border border-yellow-400 bg-amber-50 text-yellow-800 text-sm"></div>
+            <div id="databasesBox" class="grid lg:grid-cols-2 gap-3"></div>
+
+            <div>
+                <label class="block text-sm font-medium text-gray-900 mb-2">Restore Mode</label>
+                <div class="space-y-1 text-sm">
+                    <label class="flex items-start gap-2 cursor-pointer">
+                        <input type="radio" name="restoreMode" value="replace" checked class="mt-1">
+                        <span><b>Replace</b> – the ticked tables become exactly what is in the backup.
+                            Rows added since the backup are lost.</span>
+                    </label>
+                    <label class="flex items-start gap-2 cursor-pointer">
+                        <input type="radio" name="restoreMode" value="merge" class="mt-1">
+                        <span><b>Merge</b> – only adds rows from the backup that are missing now. Nothing is
+                            deleted or changed. Tables only (views, procedures and events are left as they are).</span>
+                    </label>
                 </div>
+            </div>
+
+            <div id="selectionSummary" class="text-sm p-2 rounded bg-gray-50 border"></div>
+
+            <div class="flex flex-wrap gap-3">
+                <button id="startRestore"
+                    class="bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium py-2 px-6 rounded-lg transition-colors">
+                    <i class="fas fa-upload mr-2"></i>Restore Selected
+                </button>
+                <button id="cancelManifest"
+                    class="bg-amber-100/25 hover:bg-amber-50 text-red-600 font-medium py-2 px-6 rounded-lg transition-colors">
+                    <i class="fas fa-times mr-2"></i>Cancel
+                </button>
             </div>
         </div>
     </div>
@@ -131,10 +185,11 @@
             </div>
             <div id="restoreProgressPercent" class="text-2xl font-bold text-blue-600 mb-1">0%</div>
             <div id="restoreProgressText" class="text-gray-600 text-sm mb-4">Initializing restore...</div>
+            <p class="text-xs text-gray-500 mb-3">The restore keeps running on the server if you close this window.</p>
             <div class="flex justify-end">
-                <button id="cancelRestoreProgress"
-                    class="bg-red-600 hover:bg-red-700 px-4 py-2 rounded text-white transition-colors">
-                    Cancel
+                <button id="hideRestoreProgress"
+                    class="bg-gray-600 hover:bg-gray-700 px-4 py-2 rounded text-white transition-colors">
+                    Hide
                 </button>
             </div>
         </div>
@@ -178,13 +233,37 @@
     </div>
 </section>
 
-<!-- Confirmation Modal -->
+<!-- Restore confirmation -->
+<div id="restoreConfirmModal"
+    class="fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm hidden flex items-center justify-center z-50">
+    <div class="bg-white rounded-lg p-6 max-w-lg w-full mx-4">
+        <h3 id="rcTitle" class="text-lg font-semibold text-gray-800 mb-3">Confirm Restore</h3>
+        <div id="rcBody" class="text-sm text-gray-700 space-y-2 mb-4"></div>
+        <div id="rcClassConfirm" class="hidden mb-4">
+            <label class="flex items-start gap-2 text-sm cursor-pointer">
+                <input type="checkbox" id="rcCheck" class="mt-1">
+                <span>I understand that the ticked tables will be replaced, and that users of this class cannot
+                    work until the restore has finished.</span>
+            </label>
+        </div>
+        <div id="rcMasterConfirm" class="hidden mb-4">
+            <label class="block text-sm text-gray-800 mb-1">Type <b id="rcPhrase">RESTORE MASTER</b> to confirm:</label>
+            <input id="rcText" type="text" autocomplete="off"
+                class="w-full border border-red-500 rounded px-3 py-2 font-mono">
+        </div>
+        <div class="flex justify-end space-x-3">
+            <button id="rcCancel" class="bg-gray-300 text-gray-700 px-4 py-2 rounded hover:bg-gray-400">Cancel</button>
+            <button id="rcGo" class="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed" disabled>Restore</button>
+        </div>
+    </div>
+</div>
+
+<!-- Delete confirmation -->
 <div id="confirmModal"
     class="fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm hidden flex items-center justify-center z-50">
     <div class="bg-white rounded-lg p-6 max-w-md w-full mx-4">
         <h3 class="text-lg font-semibold text-gray-800 mb-4" id="confirmModalTitle">Confirm Delete</h3>
-        <p class="text-gray-600 mb-6" id="confirmModalMessage">Are you sure you want to delete this record? This action
-            cannot be undone.</p>
+        <p class="text-gray-600 mb-6" id="confirmModalMessage"></p>
         <div class="flex justify-end space-x-4">
             <button id="cancelDelete"
                 class="bg-gray-300 text-gray-700 px-4 py-2 rounded hover:bg-gray-400">Cancel</button>
@@ -193,114 +272,115 @@
     </div>
 </div>
 
-<!-- Success Modal -->
-<div id="successModal"
-    class="fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm hidden flex items-center justify-center z-50">
-    <div class="bg-white rounded-lg p-8 max-w-sm w-full mx-4 text-center">
-        <div id="loadingSpinner" class="flex justify-center mb-4">
-            <div class="relative w-10 h-10">
-                <div class="absolute left-1 w-[6px] bg-blue-600 rounded animate-grow-up"></div>
-                <div class="absolute right-1 w-[6px] bg-blue-600 rounded animate-grow-down [animation-delay:0.3s]">
-                </div>
-                <div
-                    class="absolute top-1/2 left-1 h-[6px] bg-blue-600 rounded animate-expand [animation-delay:0.6s] -translate-y-1/2">
-                </div>
-            </div>
-        </div>
-        <div id="successTick" class="hidden flex justify-center mb-4">
-            <div class="w-10 h-10 bg-green-500 rounded-full flex items-center justify-center">
-                <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
-                </svg>
-            </div>
-        </div>
-        <p id="successMessage" class="text-gray-700 font-medium">Processing...</p>
-    </div>
-</div>
-
 <script>
     const auth = window.authService;
+
+    const esc = (v) =>
+        String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    function fmtBytes(n) {
+        n = Number(n) || 0;
+        if (n < 1024) return n + " B";
+        const u = ["KB", "MB", "GB", "TB"];
+        let i = -1;
+        do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+        return n.toFixed(n < 10 ? 1 : 0) + " " + u[i];
+    }
+
+    const KIND = {
+        table: "Table",
+        view: "View",
+        routines: "Procedures",
+        events: "Events",
+    };
+
     class databaseRestore {
         constructor() {
-            this.historyContainer = document.getElementById("restoreHistory");
-            this.successCount = document.getElementById("restoreSuccessCount");
-            this.failedCount = document.getElementById("restoreFailedCount");
-            this.lastRestore = document.getElementById("lastRestore");
+            this.$ = (id) => document.getElementById(id);
+            this.historyContainer = this.$("restoreHistory");
+            this.progressModal = this.$("restoreProgressModal");
+            this.progressPercent = this.$("restoreProgressPercent");
+            this.progressText = this.$("restoreProgressText");
 
-            this.progressModal = document.getElementById("restoreProgressModal");
-            this.progressPercent = document.getElementById("restoreProgressPercent");
-            this.progressText = document.getElementById("restoreProgressText");
+            this.info = null;        // GET /database
+            this.uploadId = null;    // analysed file waiting for a restore
+            this.manifest = null;
+            this.busy = false;
 
-            // bind UI actions
-            document.getElementById("refreshConnection")
-                .addEventListener("click", () => this.checkConnection());
+            this.$("refreshConnection").addEventListener("click", () => this.checkConnection());
+            this.$("analyzeBtn").addEventListener("click", () => this.analyze());
+            this.$("cancelRestore").addEventListener("click", () => this.resetForm());
+            this.$("cancelManifest").addEventListener("click", () => this.resetForm());
+            this.$("startRestore").addEventListener("click", () => this.askConfirm());
+            this.$("hideRestoreProgress").addEventListener("click", () => this.hideProgress());
+            this.$("itemFilter").addEventListener("input", () => this.applyFilter());
 
-            document.getElementById("startRestore")
-                .addEventListener("click", () => this.startRestore());
+            document.querySelectorAll('input[name="restoreSource"]').forEach((r) =>
+                r.addEventListener("change", () => this.onSourceChange()));
+            document.querySelectorAll('input[name="restoreMode"]').forEach((r) =>
+                r.addEventListener("change", () => this.onModeChange()));
 
-            document.getElementById("cancelRestore")
-                .addEventListener("click", () => this.resetForm());
+            this.$("databasesBox").addEventListener("change", (e) => {
+                if (e.target.matches("input.item-check")) this.updateSummary();
+            });
+            this.$("databasesBox").addEventListener("click", (e) => {
+                const btn = e.target.closest("button[data-select]");
+                if (!btn) return;
+                const box = btn.closest("[data-db]");
+                box.querySelectorAll("input.item-check").forEach((c) => {
+                    if (!c.disabled && c.closest("[data-item]").style.display !== "none") {
+                        c.checked = btn.dataset.select === "all";
+                    }
+                });
+                this.updateSummary();
+            });
 
-            document.getElementById("cancelRestoreProgress")
-                .addEventListener("click", () => this.hideProgress());
-
-            // initialize
             this.initialize();
         }
 
         async initialize() {
-            await this.fetchDatabaseName(); // waits for DB context to be set server-side
+            await this.fetchDatabaseName();
             this.checkConnection();
             this.loadHistory();
             this.loadStats();
         }
 
+        async api(url, options = {}) {
+            const res = await auth.fetchWithAuth(url, options);
+            let data = {};
+            try { data = await res.json(); } catch { /* empty body */ }
+            return { res, data };
+        }
+
+        errorText(res, data, fallback) {
+            if (res.status === 403) return data.error || "You do not have permission to restore backups.";
+            if (res.status === 409) return data.error || "Another backup or restore is running. Try again shortly.";
+            if (res.status === 503) return data.error || "A restore is running. Try again shortly.";
+            return data.error || fallback;
+        }
+
         async fetchDatabaseName() {
             try {
-                const token = localStorage.getItem("token");
-
-                const res = await auth.fetchWithAuth("/api/restore-db/database", {
-                    method: "GET",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": `Bearer ${token}`
-                    }
-                });
-                const data = await res.json();
-
-                const select = document.getElementById("restoreDatabaseSelect");
+                const { res, data } = await this.api("/api/restore-db/database");
+                if (!res.ok) throw new Error(this.errorText(res, data, "Could not read the payroll class."));
+                this.info = data;
+                const select = this.$("restoreDatabaseSelect");
                 select.innerHTML = "";
-
                 const option = document.createElement("option");
                 option.value = data.database;
                 option.textContent = data.class_name;
                 option.selected = true;
-
                 select.appendChild(option);
-
-                this.dbName = data.database;
             } catch (err) {
-                console.error("Failed to load DB name:", err);
+                this.showNotification(err.message, "error");
             }
         }
 
         async checkConnection() {
-            const indicator = document.getElementById("statusIndicator");
-            const text = document.getElementById("statusText");
-
+            const indicator = this.$("statusIndicator");
+            const text = this.$("statusText");
             try {
-                const token = localStorage.getItem("token");
-
-                const res = await auth.fetchWithAuth("/api/restore-db/status", {
-                    method: "GET",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": `Bearer ${token}`
-                    }
-                });
-
-                const data = await res.json();
-
+                const { data } = await this.api("/api/restore-db/status");
                 if (data.status === "connected") {
                     indicator.className = "w-3 h-3 rounded-full bg-green-500 mr-3";
                     text.textContent = `Connected (${data.engine})`;
@@ -310,6 +390,7 @@
                     text.textContent = "Disconnected";
                     text.className = "text-red-600 font-bold";
                 }
+                this.showOperation(data.operation);
             } catch (err) {
                 indicator.className = "w-3 h-3 rounded-full bg-red-500 mr-3";
                 text.textContent = "Connection error";
@@ -317,323 +398,520 @@
             }
         }
 
-        async startRestore() {
-            const database = document.getElementById("restoreDatabaseSelect").value;
-            const fileInput = document.getElementById("backupFileInput");
-            const mode = document.getElementById("restoreMode").value;
-
-            if (!database || !fileInput.files.length) {
-                alert("Please select database and file.");
+        showOperation(op) {
+            const el = this.$("operationBanner");
+            if (!op || !op.busy) {
+                el.classList.add("hidden");
                 return;
             }
+            el.textContent =
+                `${op.label} is running` + (op.by ? ` (started by ${op.by})` : "") +
+                ` since ${new Date(op.startedAt).toLocaleTimeString()}. A new backup or restore can start when it finishes.`;
+            el.classList.remove("hidden");
+        }
 
-            const formData = new FormData();
-            formData.append("database", database);
-            formData.append("mode", mode);
-            formData.append("file", fileInput.files[0]);
-            formData.append("skipPreBackup", "true");
+        // ── Step 1: pick and check the file ─────────────────────────────
+        source() {
+            return document.querySelector('input[name="restoreSource"]:checked').value;
+        }
 
-            this.progressModal.classList.remove('hidden');
-            this.progressPercent.textContent = '0%';
-            this.progressText.textContent = 'Starting restore...';
+        onSourceChange() {
+            const server = this.source() === "server";
+            this.$("uploadBox").classList.toggle("hidden", server);
+            this.$("serverBox").classList.toggle("hidden", !server);
+            if (server) this.loadServerBackups();
+        }
 
-            try {
-                if (this.progressInterval) {
-                    clearInterval(this.progressInterval);
-                    this.progressInterval = null;
-                }
-                const token = localStorage.getItem("token");
+        async loadServerBackups() {
+            const select = this.$("serverBackupSelect");
+            select.innerHTML = '<option value="">Loading...</option>';
+            const { res, data } = await this.api("/api/restore-db/server-backups");
+            if (!res.ok) {
+                select.innerHTML = '<option value="">Could not list backups</option>';
+                return;
+            }
+            const list = data.backups || [];
+            if (!list.length) {
+                select.innerHTML = '<option value="">No backups of this class on the server</option>';
+                return;
+            }
+            select.innerHTML =
+                '<option value="">Choose a backup...</option>' +
+                list.map((b) =>
+                    `<option value="${esc(b.filename)}">${esc(new Date(b.modified).toLocaleString())} – ${esc(b.filename)} (${fmtBytes(b.size)})${b.preRestore ? " – safety backup taken before a restore" : ""}</option>`
+                ).join("");
+        }
 
-                const res = await auth.fetchWithAuth("/api/restore-db/restore", {
+        async analyze() {
+            if (this.busy) return;
+            this.hideProblems();
+            let options;
+            if (this.source() === "upload") {
+                const file = this.$("backupFileInput").files[0];
+                if (!file) return this.showNotification("Choose a backup file.", "error");
+                const fd = new FormData();
+                fd.append("file", file);
+                options = { method: "POST", body: fd };
+            } else {
+                const name = this.$("serverBackupSelect").value;
+                if (!name) return this.showNotification("Choose a backup.", "error");
+                options = {
                     method: "POST",
-                    headers: {
-                        "Authorization": `Bearer ${token}`
-                    },
-                    body: formData
-                });
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ backupFile: name }),
+                };
+            }
 
-                const result = await res.json();
-
-                if (!result.success || !result.sessionId) {
-                    this.hideProgress();
-                    this.showNotification("Failed to start restore: " + (result.error || "Unknown error"), 'error');
+            this.busy = true;
+            const btn = this.$("analyzeBtn");
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Checking...';
+            this.$("manifestPanel").classList.add("hidden");
+            try {
+                const { res, data } = await this.api("/api/restore-db/analyze", options);
+                if (!res.ok) {
+                    this.showProblems(data.problems && data.problems.length ? data.problems : [this.errorText(res, data, "The file could not be checked.")]);
                     return;
                 }
-
-                console.log('Restore started with session:', result.sessionId);
-
-                this.progressPercent.textContent = '5%';
-                this.progressText.textContent = 'Connecting to progress tracker...';
-
-                const eventSource = new EventSource(
-                    `/api/restore-db/progress/${result.sessionId}?token=${encodeURIComponent(token)}`
-                );
-
-                eventSource.onmessage = (event) => {
-                    const progress = JSON.parse(event.data);
-
-                    console.log('Progress update:', progress);
-
-                    // Update percentage display with real backend data
-                    this.progressPercent.textContent = progress.percent + '%';
-                    this.progressText.textContent = progress.message;
-
-                    if (progress.stage === 'complete' || progress.stage === 'failed') {
-                        eventSource.close();
-
-                        setTimeout(async () => {
-                            this.hideProgress();
-
-                            if (progress.stage === 'complete') {
-                                this.showNotification('Restore completed successfully!', 'success');
-                                await this.loadHistory();
-                                await this.loadStats();
-                            } else {
-                                this.showNotification(`Restore failed: ${progress.message}`, 'error');
-                                await this.loadHistory();
-                            }
-                        }, 1500);
-                    }
-                };
-
-                eventSource.onerror = (error) => {
-                    if (eventSource.readyState === EventSource.CLOSED) return;
-                    console.error('SSE Error:', error);
-                    eventSource.close();
-                    this.hideProgress();
-                    this.showNotification('Connection lost to progress tracker', 'error');
-                };
-
+                this.uploadId = data.uploadId;
+                this.manifest = data.manifest;
+                this.superAdmin = !!data.superAdmin;
+                this.confirmPhrase = data.masterConfirmText || "RESTORE MASTER";
+                this.renderManifest();
             } catch (err) {
-                console.error("Restore error:", err);
-                this.hideProgress();
-                this.showNotification('Restore failed: ' + err.message, 'error');
+                this.showProblems([err.message]);
+            } finally {
+                this.busy = false;
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-search mr-2"></i>Check File';
             }
         }
 
+        showProblems(list) {
+            const box = this.$("problemsBox");
+            box.innerHTML =
+                '<p class="font-semibold mb-1"><i class="fas fa-ban mr-1"></i>This file cannot be restored:</p>' +
+                '<ul class="list-disc ml-6 space-y-1">' + list.map((p) => `<li>${esc(p)}</li>`).join("") + "</ul>";
+            box.classList.remove("hidden");
+        }
+
+        hideProblems() {
+            this.$("problemsBox").classList.add("hidden");
+        }
+
+        // ── Step 2: choose what to restore ──────────────────────────────
+        renderManifest() {
+            const m = this.manifest;
+            const facts = [
+                `<b>File:</b> ${esc(m.file)} (${fmtBytes(m.fileBytes)}${m.gzip ? ", compressed" : ""})`,
+                m.createdAt ? `<b>Taken:</b> ${esc(new Date(m.createdAt).toLocaleString())}` : "",
+                m.createdBy ? `<b>By:</b> ${esc(m.createdBy)}` : "",
+                m.backupType ? `<b>Type:</b> ${esc(m.backupType)}` : "",
+                m.format === "hicad" ? "" : "<b>Made by:</b> mysqldump",
+            ].filter(Boolean);
+            this.$("fileInfo").innerHTML = facts.join(" &nbsp;•&nbsp; ");
+
+            const wbox = this.$("warningsBox");
+            if (m.warnings && m.warnings.length) {
+                wbox.innerHTML = m.warnings.map((w) => `<p><i class="fas fa-exclamation-triangle mr-1"></i>${esc(w)}</p>`).join("");
+                wbox.classList.remove("hidden");
+            } else {
+                wbox.classList.add("hidden");
+            }
+
+            this.$("databasesBox").innerHTML = m.databases.map((db) => this.renderDatabase(db)).join("");
+            this.$("itemFilter").value = "";
+            document.querySelector('input[name="restoreMode"][value="replace"]').checked = true;
+            this.onModeChange();
+            this.$("manifestPanel").classList.remove("hidden");
+            this.$("manifestPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+
+        renderDatabase(db) {
+            const master = db.role !== "class";
+            const heading =
+                db.role === "class"
+                    ? `${esc(db.className)} <span class="text-xs text-gray-500">(this class)</span>`
+                    : db.role === "class+master"
+                        ? `${esc(db.className)} <span class="text-xs text-gray-500">(this class, also the master database)</span>`
+                        : `${esc(db.className)} <span class="text-xs text-red-600">(master database – shared by every class)</span>`;
+            const note = master
+                ? `<p class="text-xs text-red-700 mb-2">Items marked <span class="px-1 rounded bg-red-100 text-red-700">all classes</span>
+                   hold data every payroll class uses (personnel, users, roles, lookups...). Restoring any of them is a
+                   master restore: only a super admin can do it, and every class is closed to users while it runs.</p>`
+                : "";
+            const codeNote = db.items.some((it) => it.runsCode)
+                ? `<p class="text-xs text-yellow-800 mb-2">Items marked <span class="px-1 rounded bg-yellow-100">program code</span>
+                   (stored procedures, scheduled events, tables with triggers) are part of the payroll program, so they are not
+                   ticked. Restoring an old copy undoes fixes made since the backup. Only a super admin can restore them.</p>`
+                : "";
+            const rows = db.items.map((it) => {
+                const flags = [];
+                if (it.affectsAllClasses) flags.push('<span class="px-1 rounded bg-red-100 text-red-700">all classes</span>');
+                if (it.runsCode) flags.push('<span class="px-1 rounded bg-yellow-100 text-yellow-800" title="Part of the payroll program. An old copy undoes fixes made since the backup.">program code</span>');
+                if (it.kind === "table" && it.hasData && !it.hasStructure) flags.push('<span class="px-1 rounded bg-gray-100">data only</span>');
+                if (it.kind === "table" && it.hasStructure && !it.hasData) flags.push('<span class="px-1 rounded bg-gray-100">no rows</span>');
+                return `
+                <label data-item data-kind="${esc(it.kind)}" data-name="${esc(String(it.name).toLowerCase())}"
+                    class="flex items-center gap-2 py-1 px-1 hover:bg-gray-50 rounded text-sm cursor-pointer">
+                    <input type="checkbox" class="item-check" data-db="${esc(db.name)}" data-key="${esc(it.key)}"
+                        data-name="${esc(it.name)}" data-triggers="${Number(it.liveTriggers) || 0}"
+                        data-all="${it.affectsAllClasses ? 1 : 0}" data-code="${it.runsCode ? 1 : 0}"
+                        ${it.affectsAllClasses || it.runsCode ? "" : "checked"}>
+                    <span class="flex-1 truncate" title="${esc(it.name)}">${esc(it.name)}</span>
+                    <span class="text-xs flex gap-1">${flags.join("")}</span>
+                    <span class="text-xs text-gray-500 w-20 text-right">${esc(KIND[it.kind] || it.kind)}</span>
+                    <span class="text-xs text-gray-500 w-16 text-right">${fmtBytes(it.bytes)}</span>
+                </label>`;
+            }).join("");
+            return `
+            <div data-db="${esc(db.name)}" class="rounded border ${master ? "border-red-300" : "border-slate-300"} p-2">
+                <div class="flex items-center justify-between mb-1">
+                    <h3 class="font-semibold text-gray-900">${heading}</h3>
+                    <span class="text-xs space-x-2">
+                        <button type="button" data-select="all" class="text-blue-600 hover:underline">Select all</button>
+                        <button type="button" data-select="none" class="text-blue-600 hover:underline">None</button>
+                    </span>
+                </div>
+                ${note}
+                ${codeNote}
+                <div class="max-h-60 overflow-y-auto">${rows || '<p class="text-sm text-gray-500">Nothing in this database.</p>'}</div>
+            </div>`;
+        }
+
+        mode() {
+            return document.querySelector('input[name="restoreMode"]:checked').value;
+        }
+
+        onModeChange() {
+            const merge = this.mode() === "merge";
+            this.$("databasesBox").querySelectorAll("input.item-check").forEach((c) => {
+                const isTable = c.closest("[data-item]").dataset.kind === "table";
+                c.disabled = merge && !isTable;
+                if (c.disabled) c.checked = false;
+            });
+            this.updateSummary();
+        }
+
+        applyFilter() {
+            const q = this.$("itemFilter").value.trim().toLowerCase();
+            this.$("databasesBox").querySelectorAll("[data-item]").forEach((row) => {
+                row.style.display = !q || row.dataset.name.includes(q) ? "" : "none";
+            });
+        }
+
+        selection() {
+            const items = {};
+            let count = 0;
+            let master = false;
+            const withTriggers = [];
+            const code = [];
+            const replace = this.mode() === "replace";
+            this.$("databasesBox").querySelectorAll("input.item-check:checked").forEach((c) => {
+                (items[c.dataset.db] = items[c.dataset.db] || []).push(c.dataset.key);
+                count++;
+                if (c.dataset.all === "1") master = true;
+                if (Number(c.dataset.triggers) > 0) withTriggers.push(c.dataset.name);
+                if (replace && c.dataset.code === "1") code.push(c.dataset.name);
+            });
+            return { items, count, master, withTriggers, code };
+        }
+
+        updateSummary() {
+            const { count, master, withTriggers, code } = this.selection();
+            const box = this.$("selectionSummary");
+            const btn = this.$("startRestore");
+            const parts = [`<b>${count}</b> item(s) ticked.`];
+            if (this.mode() === "merge") {
+                parts.push("Merge: missing rows are added, nothing is deleted.");
+                if (withTriggers.length) {
+                    parts.push(`<span class="text-amber-700 font-semibold">These tables have triggers, which will run for every row the merge adds: ${withTriggers.map(esc).join(", ")}.</span>`);
+                }
+            }
+            if (master) {
+                parts.push('<span class="text-red-700 font-semibold">This is a master restore: it changes data every payroll class uses, and every class is closed to users while it runs.</span>');
+                if (!this.superAdmin) parts.push('<span class="text-red-700">Only a super admin can do a master restore. Untick the items marked "all classes".</span>');
+            }
+            if (code.length) {
+                parts.push(this.superAdmin
+                    ? `<span class="text-yellow-800 font-semibold">You ticked program code (${code.map(esc).join(", ")}). The versions in this backup replace the current ones, undoing any fixes made since the backup.</span>`
+                    : `<span class="text-red-700">Only a super admin can restore program code. Untick: ${code.map(esc).join(", ")}.</span>`);
+            }
+            parts.push("A safety backup of the current data is taken first.");
+            box.innerHTML = parts.join(" ");
+            box.className = `text-sm p-2 rounded border ${master || (code.length && !this.superAdmin) ? "bg-red-50 border-red-300" : "bg-gray-50"}`;
+            btn.disabled = count === 0 || ((master || code.length > 0) && !this.superAdmin);
+        }
+
+        // ── Confirm and run ─────────────────────────────────────────────
+        askConfirm() {
+            const sel = this.selection();
+            if (!sel.count) return;
+            const m = this.manifest;
+            const modal = this.$("restoreConfirmModal");
+            const go = this.$("rcGo");
+            const check = this.$("rcCheck");
+            const text = this.$("rcText");
+            const modeText = this.mode() === "merge" ? "merged into" : "replaced in";
+            const lines = [];
+
+            this.$("rcPhrase").textContent = this.confirmPhrase;
+            this.$("rcTitle").textContent = sel.master ? "Master restore – affects every payroll class" : "Confirm Restore";
+            this.$("rcTitle").className = `text-lg font-semibold mb-3 ${sel.master ? "text-red-700" : "text-gray-800"}`;
+
+            for (const db of m.databases) {
+                const n = (sel.items[db.name] || []).length;
+                if (n) lines.push(`<li>${n} item(s) ${modeText} <b>${esc(db.className)}</b></li>`);
+            }
+            const body = [
+                `<p>From <b>${esc(m.file)}</b>${m.createdAt ? ` (taken ${esc(new Date(m.createdAt).toLocaleString())})` : ""}:</p>`,
+                `<ul class="list-disc ml-6">${lines.join("")}</ul>`,
+            ];
+            if (sel.master) {
+                body.push(
+                    '<p class="text-red-700">Master data (personnel, users, roles, lookups...) goes back to the date of this backup for <b>every</b> payroll class. ' +
+                    "Changes made since then in any class to those tables are lost. Every class is closed to users until the restore finishes.</p>");
+            } else {
+                body.push(`<p>Users of ${esc(m.targetClassName)} cannot work until the restore finishes. Other classes are not affected.</p>`);
+            }
+            if (sel.code.length) {
+                body.push(`<p class="text-yellow-800">Program code is replaced by the backup's versions (${sel.code.map(esc).join(", ")}). Fixes made since the backup are undone.</p>`);
+            }
+            if (this.mode() === "merge" && sel.withTriggers.length) {
+                body.push(`<p class="text-amber-700">Triggers on ${sel.withTriggers.map(esc).join(", ")} will run for every row added.</p>`);
+            }
+            body.push("<p>A safety backup of the current data is taken first. If it fails, nothing is restored.</p>");
+            this.$("rcBody").innerHTML = body.join("");
+
+            this.$("rcClassConfirm").classList.toggle("hidden", sel.master);
+            this.$("rcMasterConfirm").classList.toggle("hidden", !sel.master);
+            check.checked = false;
+            text.value = "";
+            go.disabled = true;
+            const refresh = () => {
+                go.disabled = sel.master ? text.value.trim() !== this.confirmPhrase : !check.checked;
+            };
+            check.onchange = refresh;
+            text.oninput = refresh;
+
+            const close = () => {
+                modal.classList.add("hidden");
+                modal.classList.remove("flex");
+            };
+            this.$("rcCancel").onclick = close;
+            go.onclick = () => {
+                close();
+                this.startRestore(sel, sel.master ? text.value.trim() : null);
+            };
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+            (sel.master ? text : check).focus();
+        }
+
+        async startRestore(sel, confirmText) {
+            if (this.busy) return;
+            this.busy = true;
+            this.$("startRestore").disabled = true;
+            this.showProgress(0, "Starting restore...");
+            try {
+                const { res, data } = await this.api("/api/restore-db/restore", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        uploadId: this.uploadId,
+                        items: sel.items,
+                        mode: this.mode(),
+                        confirm: true,
+                        confirmText,
+                    }),
+                });
+                if (!res.ok || !data.sessionId) {
+                    this.hideProgress();
+                    this.showNotification(this.errorText(res, data, "The restore could not start."), "error");
+                    if (res.status === 404) this.resetForm();
+                    return;
+                }
+                this.uploadId = null; // the server took the file
+                this.$("manifestPanel").classList.add("hidden");
+                this.followProgress(data.sessionId);
+            } catch (err) {
+                this.hideProgress();
+                this.showNotification("Restore failed: " + err.message, "error");
+            } finally {
+                this.busy = false;
+                this.updateSummary();
+            }
+        }
+
+        followProgress(sessionId) {
+            const token = localStorage.getItem("token");
+            const es = new EventSource(`/api/restore-db/progress/${encodeURIComponent(sessionId)}?token=${encodeURIComponent(token)}`);
+            let finished = false;
+            es.onmessage = (event) => {
+                const p = JSON.parse(event.data);
+                this.progressPercent.textContent = (p.percent || 0) + "%";
+                this.progressText.textContent = p.message || "";
+                if (p.stage !== "complete" && p.stage !== "failed") return;
+                finished = true;
+                es.close();
+                setTimeout(() => {
+                    this.hideProgress();
+                    if (p.stage === "complete") {
+                        this.showNotification("Restore completed successfully!", "success");
+                        this.resetForm();
+                    } else {
+                        this.showProblems([p.message]);
+                        this.$("manifestPanel").classList.add("hidden");
+                    }
+                    this.loadHistory();
+                    this.loadStats();
+                    this.checkConnection();
+                }, 1200);
+            };
+            es.onerror = () => {
+                if (finished || es.readyState === EventSource.CLOSED) return;
+                es.close();
+                this.hideProgress();
+                this.showNotification("Lost contact with the restore. It may still be running: check the history in a moment.", "error");
+                setTimeout(() => { this.loadHistory(); this.loadStats(); this.checkConnection(); }, 5000);
+            };
+        }
+
+        // ── History ─────────────────────────────────────────────────────
         async loadHistory(retryCount = 0) {
             try {
-                const token = localStorage.getItem("token");
-
-                const res = await auth.fetchWithAuth("/api/restore-db/history", {
-                    method: "GET",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": `Bearer ${token}`
-                    }
-                });
-
-                // If still 401 after fetchWithAuth retry, wait and try again
+                const { res, data } = await this.api("/api/restore-db/history");
                 if (res.status === 401 && retryCount < 3) {
-                    console.warn(`loadHistory 401, retrying (${retryCount + 1}/3)...`);
-                    await new Promise(r => setTimeout(r, 1000));
+                    await new Promise((r) => setTimeout(r, 1000));
                     return this.loadHistory(retryCount + 1);
                 }
-                
-                const data = await res.json();
-
-                if (data.history && data.history.length > 0) {
-                    const sorted = data.history.sort(
-                        (a, b) => new Date(b.date) - new Date(a.date)
-                    );
-
-                    this.historyContainer.innerHTML = sorted.map(entry => `
-                    <div class="flex items-center gap-2 justify-between p-3 bg-gray-50 rounded-lg border">
-                        <div class="flex items-center">
-                            <div class="p-2 rounded-full mr-3">
-                                <i class="fas fa-database text-green-600"></i>
-                            </div>
-                            <div>
-                                <p class="font-medium text-sm text-gray-900">${entry.filename}</p>
-                                <p class="text-[13px] text-gray-500">
-                                    ${entry.class_name} • ${new Date(entry.date).toLocaleString()} • 
-                                    <span class="${entry.status === "Success" ? "text-success" : "text-red-600"}">
-                                        ${entry.status}
-                                    </span>
-                                </p>
-                            </div>
-                        </div>
-                        <div class="flex space-x-2">
-                            <button class="delete-btn text-red-600 hover:text-red-800" 
-                                    data-filename="${entry.filename}">
-                                <i class="fas fa-trash"></i>
-                            </button>
-                        </div>
-                    </div>
-                `).join("");
-
-                    this.bindDeleteButtons();
-                } else {
+                const list = (data.history || []).sort((a, b) => new Date(b.date) - new Date(a.date));
+                if (!list.length) {
                     this.historyContainer.innerHTML = `
                     <div class="text-center py-8 text-gray-500">
                         <i class="fas fa-inbox text-3xl mb-2"></i>
                         <p>No restore history found</p>
-                    </div>
-                `;
+                    </div>`;
+                    return;
                 }
+                this.historyContainer.innerHTML = list.map((e) => {
+                    const ok = e.status === "Success";
+                    const extra = [
+                        e.mode ? `${esc(e.mode)}` : "",
+                        e.masterRestore ? '<span class="text-red-600">master restore</span>' : "",
+                        e.codeRestored && e.codeRestored.length ? '<span class="text-yellow-800">program code</span>' : "",
+                        Array.isArray(e.items) ? `${e.items.length} item(s)` : "",
+                        e.userName ? `by ${esc(e.userName)}` : "",
+                    ].filter(Boolean).join(" • ");
+                    return `
+                    <div class="flex items-center gap-2 justify-between p-3 bg-gray-50 rounded-lg border">
+                        <div class="flex items-center min-w-0">
+                            <div class="p-2 rounded-full mr-3">
+                                <i class="fas fa-database ${ok ? "text-green-600" : "text-red-600"}"></i>
+                            </div>
+                            <div class="min-w-0">
+                                <p class="font-medium text-sm text-gray-900 truncate" title="${esc(e.filename)}">${esc(e.filename)}</p>
+                                <p class="text-[13px] text-gray-500">
+                                    ${esc(e.class_name)} • ${esc(new Date(e.date).toLocaleString())} •
+                                    <span class="${ok ? "text-green-600" : "text-red-600"}">${esc(e.status)}</span>
+                                    ${extra ? " • " + extra : ""}
+                                </p>
+                                ${e.error ? `<p class="text-xs text-red-600">${esc(e.error)}</p>` : ""}
+                                ${e.preRestoreBackup ? `<p class="text-xs text-gray-500">Safety backup: ${esc(e.preRestoreBackup)}</p>` : ""}
+                            </div>
+                        </div>
+                        <button class="delete-btn text-red-600 hover:text-red-800" title="Remove from history"
+                            data-id="${esc(e.id ?? e.filename)}" data-label="${esc(e.filename)}">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </div>`;
+                }).join("");
+                this.historyContainer.querySelectorAll(".delete-btn").forEach((btn) =>
+                    btn.addEventListener("click", (ev) => {
+                        ev.preventDefault();
+                        this.deleteRestoreEntry(btn.dataset.id, btn.dataset.label);
+                    }));
             } catch (err) {
                 console.error("Failed to load restore history:", err);
             }
         }
 
-        bindDeleteButtons() {
-            const deleteButtons = this.historyContainer.querySelectorAll('.delete-btn');
-            deleteButtons.forEach(btn => {
-                btn.addEventListener('click', (e) => {
-                    e.preventDefault();
-                    this.deleteRestoreEntry(btn.dataset.filename);
-                });
-            });
-        }
-
-        async deleteRestoreEntry(filename) {
-            this.showConfirmDelete(filename, async () => {
-                try {
-                    const token = localStorage.getItem("token");
-
-                    const response = await auth.fetchWithAuth(`/api/restore-db/restore/${encodeURIComponent(filename)}`, {
-                        method: 'DELETE',
-                        headers: {
-                            "Content-Type": "application/json",
-                            "Authorization": `Bearer ${token}`
-                        }
-                    });
-
-                    const result = await response.json();
-
-                    if (result.success) {
-                        this.showNotification('File deleted successfully', 'success');
-                        this.loadHistory();
-                        this.loadStats();
-                    } else {
-                        throw new Error(result.error || 'Delete failed');
-                    }
-                } catch (error) {
-                    this.showNotification('Delete failed: ' + error.message, 'error');
-                }
-            });
-        }
-
-        // ── Confirm Delete Modal ────────────────────────────────────────────
-        showConfirmDelete(filename, onConfirm) {
-            const modal = document.getElementById('confirmModal');
-            const confirmBtn = document.getElementById('confirmDelete');
-            const cancelBtn = document.getElementById('cancelDelete');
-
-            document.getElementById('confirmModalTitle').textContent = 'Confirm Delete';
-            document.getElementById('confirmModalMessage').textContent =
-                `Are you sure you want to delete "${filename}"? This action cannot be undone.`;
-
+        deleteRestoreEntry(id, label) {
+            const modal = this.$("confirmModal");
+            this.$("confirmModalTitle").textContent = "Remove from history";
+            this.$("confirmModalMessage").textContent =
+                `Remove "${label}" from the restore history? The backup files are not deleted.`;
             const close = () => {
-                modal.classList.add('hidden');
-                modal.classList.remove('flex');
+                modal.classList.add("hidden");
+                modal.classList.remove("flex");
             };
-
-            confirmBtn.onclick = () => { close(); onConfirm(); };
-            cancelBtn.onclick = close;
-
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
+            this.$("cancelDelete").onclick = close;
+            this.$("confirmDelete").onclick = async () => {
+                close();
+                const { res, data } = await this.api(`/api/restore-db/restore/${encodeURIComponent(id)}`, { method: "DELETE" });
+                if (res.ok && data.success) {
+                    this.showNotification("Removed from history", "success");
+                    this.loadHistory();
+                    this.loadStats();
+                } else {
+                    this.showNotification(this.errorText(res, data, "Delete failed"), "error");
+                }
+            };
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
         }
 
         async loadStats(retryCount = 0) {
             try {
-                const token = localStorage.getItem("token");
-
-                const res = await auth.fetchWithAuth("/api/restore-db/stats", {
-                    method: "GET",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": `Bearer ${token}`
-                    }
-                });
-
+                const { res, data } = await this.api("/api/restore-db/stats");
                 if (res.status === 401 && retryCount < 3) {
-                    console.warn(`loadStats 401, retrying (${retryCount + 1}/3)...`);
-                    await new Promise(r => setTimeout(r, 1000));
+                    await new Promise((r) => setTimeout(r, 1000));
                     return this.loadStats(retryCount + 1);
                 }
-
-                const stats = await res.json();
-
-                this.successCount.textContent = stats.successful || 0;
-                this.failedCount.textContent = stats.failed || 0;
-                this.lastRestore.textContent = stats.lastRestore
-                    ? new Date(stats.lastRestore).toLocaleString()
-                    : "Never";
+                this.$("restoreSuccessCount").textContent = data.successful || 0;
+                this.$("restoreFailedCount").textContent = data.failed || 0;
+                this.$("lastRestore").textContent = data.lastRestore ? new Date(data.lastRestore).toLocaleString() : "Never";
             } catch (err) {
                 console.error("Failed to load restore stats:", err);
             }
         }
 
-        showProgress(progress = 0, message = "Initializing restore...") {
+        // ── UI helpers ──────────────────────────────────────────────────
+        showProgress(percent = 0, message = "Initializing restore...") {
             this.progressModal.classList.remove("hidden");
-            this.progressPercent.textContent = progress + "%";
+            this.progressPercent.textContent = percent + "%";
             this.progressText.textContent = message;
         }
 
         hideProgress() {
             this.progressModal.classList.add("hidden");
-            if (this.progressInterval) {
-                clearInterval(this.progressInterval);
-            }
         }
 
         resetForm() {
-            const fileInput = document.getElementById("backupFileInput");
-            const modeSelect = document.getElementById("restoreMode");
-
-            if (fileInput) fileInput.value = "";
-            if (modeSelect) modeSelect.value = "overwrite";
+            if (this.uploadId) {
+                this.api(`/api/restore-db/analyze/${encodeURIComponent(this.uploadId)}`, { method: "DELETE" }).catch(() => {});
+            }
+            this.uploadId = null;
+            this.manifest = null;
+            this.$("backupFileInput").value = "";
+            this.$("serverBackupSelect").value = "";
+            this.$("manifestPanel").classList.add("hidden");
+            this.$("databasesBox").innerHTML = "";
+            this.hideProblems();
         }
 
-        incrementSuccessfulRestores() {
-            const el = document.getElementById("restoreSuccessCount");
-            if (el) el.textContent = parseInt(el.textContent || 0) + 1;
-        }
-
-        incrementFailedRestores() {
-            const el = document.getElementById("restoreFailedCount");
-            if (el) el.textContent = parseInt(el.textContent || 0) + 1;
-        }
-
-        updateLastRestore(timestamp) {
-            const el = document.getElementById("lastRestore");
-            if (el) el.textContent = new Date(timestamp).toLocaleString();
-        }
-
-        showNotification(message, type = 'info') {
-            const colors = {
-                success: 'bg-green-500',
-                error: 'bg-red-500',
-                info: 'bg-blue-500'
-            };
-
-            const notification = document.createElement('div');
-            notification.className = `
-                fixed 
-                top-1/2 
-                left-1/2 
-                transform -translate-x-1/2 -translate-y-1/2
-                ${colors[type]} 
-                text-white 
-                px-6 py-3 
-                rounded-lg 
-                shadow-lg 
-                z-50 
-                transition-all duration-300
-                `;
-            notification.textContent = message;
-            document.body.appendChild(notification);
-
-            setTimeout(() => {
-                notification.remove();
-            }, 3000);
+        showNotification(message, type = "info") {
+            const colors = { success: "bg-green-500", error: "bg-red-500", info: "bg-blue-500" };
+            const n = document.createElement("div");
+            n.className = `fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 max-w-lg ${colors[type]} text-white px-6 py-3 rounded-lg shadow-lg z-50 transition-all duration-300`;
+            n.textContent = message;
+            document.body.appendChild(n);
+            setTimeout(() => n.remove(), type === "error" ? 6000 : 3000);
         }
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', () => {
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", () => {
             window.restoreManager = new databaseRestore();
         });
     } else {

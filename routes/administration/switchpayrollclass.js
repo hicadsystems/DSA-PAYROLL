@@ -3,6 +3,7 @@ const router = express.Router();
 const jwt = require('jsonwebtoken');
 const verifyToken = require('../../middware/authentication');
 const pool  = require('../../config/db'); // mysql2 pool
+const maintenance = require('../../lib/maintenance');
 
 const SECRET = process.env.JWT_SECRET;
 
@@ -101,6 +102,10 @@ router.post('/switch-class', verifyToken, async (req, res) => {
 
     console.log(`✅ Resolved target class: ${selectedClass.classname} (${targetDbName})`);
 
+    if (maintenance.blocks(targetDbName)) {
+      return res.status(503).json({ maintenance: true, error: maintenance.message() });
+    }
+
     // Simply switch to the target database
     // User can work in ANY database, not restricted to their primary_class
     pool.useDatabase(targetDbName);
@@ -169,7 +174,15 @@ router.get('/session-info', verifyToken, async (req, res) => {
 router.post('/reset-to-primary', verifyToken, async (req, res) => {
   try {
     const DISPLAY_MAPPING = await getDISPLAY_MAPPING();
-    
+
+    // primary_class may hold the db name or the class name
+    const primaryDb = DISPLAY_MAPPING[req.primary_class]
+      ? req.primary_class
+      : Object.keys(DISPLAY_MAPPING).find((db) => DISPLAY_MAPPING[db] === req.primary_class) || req.primary_class;
+    if (maintenance.blocks(primaryDb)) {
+      return res.status(503).json({ maintenance: true, error: maintenance.message() });
+    }
+
     // Create new JWT with current_class reset to primary_class
     const newPayload = {
       user_id: req.user_id,

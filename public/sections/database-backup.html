@@ -77,6 +77,7 @@
                 </div>
 
             </div>
+            <div id="operationBanner" class="hidden mt-2 p-2 rounded border border-yellow-400 bg-amber-50 text-yellow-800 text-sm"></div>
         </div>
     </div>
 
@@ -98,6 +99,10 @@
                         disabled>
                         <option id="dbNameOption">Loading...</option>
                     </select>
+                    <p id="masterNote" class="text-xs text-gray-500 mt-1">
+                        Each backup also holds the master database (personnel, users, roles, lookups) from the same
+                        moment, so the two can be restored together. People can keep working while it runs.
+                    </p>
                 </div>
 
                 <!-- Backup Type -->
@@ -168,6 +173,12 @@
                         <i class="fas fa-clock mr-2"></i>Schedule
                     </button>
                 </div>
+
+                <!-- Scheduled backups of this class -->
+                <div class="pt-2">
+                    <label class="block text-sm font-medium text-gray-900 mb-1">Scheduled Backups</label>
+                    <div id="scheduleList" class="space-y-1 text-sm"></div>
+                </div>
             </div>
         </div>
 
@@ -201,9 +212,10 @@
                 </div>
             </div>
             <p id="progressText" class="text-gray-700 font-medium mb-4">Initializing backup...</p>
+            <p class="text-xs text-gray-500 mb-3">The backup keeps running on the server if you close this window.</p>
             <button id="cancelBackup"
-                class="bg-red-600 hover:bg-red-700 px-4 py-2 rounded text-white transition-colors">
-                Cancel
+                class="bg-gray-600 hover:bg-gray-700 px-4 py-2 rounded text-white transition-colors">
+                Hide
             </button>
         </div>
     </div>
@@ -306,12 +318,19 @@
 
 <script>
     const auth = window.authService;
+
+    const esc = (v) =>
+        String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
     class DatabaseBackup {
         constructor() {
+            this.busy = false;
             this.fetchDatabaseName();
             this.init();
             this.loadBackupHistory();
+            this.loadSchedules();
             this.checkConnection();
+            this.resumeRunningJob();
             this.updateStatistics();
         }
 
@@ -319,28 +338,46 @@
             document.getElementById('startBackup').addEventListener('click', () => this.startBackup());
             document.getElementById('scheduleBackup').addEventListener('click', () => this.scheduleBackup());
             document.getElementById('refreshConnection').addEventListener('click', () => this.checkConnection());
-            document.getElementById('cancelBackup').addEventListener('click', () => this.cancelBackup());
+            document.getElementById('cancelBackup').addEventListener('click', () => this.hideProgressModal());
+            document.getElementById('alertModalClose').addEventListener('click', () => this.hideAlertModal());
 
-            // Alert modal close
-            document.getElementById('alertModalClose').addEventListener('click', () => {
-                this.hideAlertModal();
+            document.getElementById('backupHistory').addEventListener('click', (e) => {
+                const downloadBtn = e.target.closest('.download-btn');
+                const deleteBtn = e.target.closest('.delete-btn');
+                if (downloadBtn) this.downloadBackup(downloadBtn.dataset.filename);
+                if (deleteBtn) this.deleteBackup(deleteBtn.dataset.filename);
+            });
+            document.getElementById('scheduleList').addEventListener('click', (e) => {
+                const btn = e.target.closest('[data-unschedule]');
+                if (btn) this.removeSchedule(btn.dataset.unschedule);
             });
 
-            // Auto-refresh history every 30 seconds
-            setInterval(() => this.loadBackupHistory(), 30000);
+            // Auto-refresh history every 30 seconds while the page is open
+            this.refreshTimer = setInterval(() => {
+                if (!document.getElementById('backupHistory')) return clearInterval(this.refreshTimer);
+                this.loadBackupHistory();
+            }, 30000);
+        }
+
+        /** fetch + JSON, never throws on a non-JSON body. */
+        async api(url, options = {}) {
+            const res = await auth.fetchWithAuth(url, options);
+            let data = {};
+            try { data = await res.clone().json(); } catch { /* not JSON */ }
+            return { res, data };
+        }
+
+        errorText(res, data, fallback) {
+            if (res.status === 403) return data.error || 'You do not have permission to manage backups.';
+            if (res.status === 409) return data.error || 'Another backup or restore is running. Try again when it has finished.';
+            if (res.status === 503) return data.error || 'A restore is running. Try again shortly.';
+            return data.error || fallback;
         }
 
         async fetchDatabaseName() {
             try {
-                const token = localStorage.getItem("token");
-                const res = await auth.fetchWithAuth("/api/backup-db/database", {
-                    method: "GET",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": `Bearer ${token}`
-                    }
-                });
-                const data = await res.json();
+                const { res, data } = await this.api("/api/backup-db/database");
+                if (!res.ok) throw new Error(this.errorText(res, data, 'Failed to load the payroll class.'));
                 const select = document.getElementById("databaseSelect");
                 select.innerHTML = "";
                 const option = document.createElement("option");
@@ -349,8 +386,13 @@
                 option.selected = true;
                 select.appendChild(option);
                 this.dbName = data.database;
+                if (data.master && data.master === data.database) {
+                    document.getElementById('masterNote').textContent =
+                        'This class is the master database (personnel, users, roles, lookups used by every class). ' +
+                        'People can keep working while the backup runs.';
+                }
             } catch (err) {
-                this.showAlertModal('Failed to load database name. Please refresh and try again.', 'error', 'Load Error');
+                this.showAlertModal(err.message, 'error', 'Load Error');
             }
         }
 
@@ -362,64 +404,88 @@
             statusText.textContent = 'Checking connection...';
 
             try {
-                const token = localStorage.getItem("token");
-                const response = await auth.fetchWithAuth('/api/backup-db/health', {
-                    method: "GET",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": `Bearer ${token}`
-                    }
-                });
-                if (response.ok) {
-                    statusIndicator.className = 'w-3 h-3 rounded-full bg-green-500 mr-3';
-                    statusText.textContent = 'Connected to server';
-                } else {
-                    throw new Error('Server responded with error');
-                }
+                const { res, data } = await this.api('/api/backup-db/health');
+                if (!res.ok || data.status !== 'connected') throw new Error('Server responded with error');
+                statusIndicator.className = 'w-3 h-3 rounded-full bg-green-500 mr-3';
+                statusText.textContent = 'Connected to server';
+                this.showOperation(data.operation);
             } catch (error) {
                 statusIndicator.className = 'w-3 h-3 rounded-full bg-red-500 mr-3';
                 statusText.textContent = 'Connection failed';
-                this.showAlertModal('Unable to connect to the server. Please check your network and try again.', 'error', 'Connection Failed');
             }
         }
 
+        showOperation(op) {
+            const el = document.getElementById('operationBanner');
+            if (!op || !op.busy) return el.classList.add('hidden');
+            el.textContent = `${op.label} is running` + (op.by ? ` (started by ${op.by})` : '') +
+                ` since ${new Date(op.startedAt).toLocaleTimeString()}. A new backup or restore can start when it finishes.`;
+            el.classList.remove('hidden');
+        }
+
         async startBackup() {
+            if (this.busy) return this.showProgressModal(); // one is running: show it again
             const backupType = document.getElementById('backupType').value;
             const compression = document.getElementById('compression').checked;
             const storage = document.querySelector('input[name="storage"]:checked').value;
 
+            this.busy = true;
             this.showProgressModal();
-
             try {
-                const token = localStorage.getItem("token");
-                const response = await auth.fetchWithAuth('/api/backup-db/backup/mysql', {
+                const { res, data } = await this.api('/api/backup-db/backup/mysql', {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${token}`
-                    },
-                    body: JSON.stringify({
-                        database: this.dbName,
-                        backupType,
-                        compression,
-                        storage
-                    })
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ backupType, compression, storage })
                 });
-
-                this.simulateProgress();
-                const result = await response.json();
-
-                if (result.success) {
-                    this.hideProgressModal();
-                    this.showSuccessModal('Backup completed successfully!');
-                    this.loadBackupHistory();
-                    this.updateStatistics();
-                } else {
-                    throw new Error(result.error || 'Backup failed');
-                }
+                if (!res.ok || !data.jobId) throw new Error(this.errorText(res, data, 'Backup failed'));
+                await this.followJob(data.jobId);
             } catch (error) {
                 this.hideProgressModal();
                 this.showAlertModal('Backup failed: ' + error.message, 'error', 'Backup Error');
+            } finally {
+                this.busy = false;
+                this.checkConnection();
+            }
+        }
+
+        /** Poll a backup job until it ends. The backup runs on the server even if this page is closed. */
+        async followJob(jobId) {
+            const text = document.getElementById('progressText');
+            const started = Date.now();
+            for (;;) {
+                await new Promise((r) => setTimeout(r, 2000));
+                if (!document.getElementById('progressText')) return; // left the page
+                const { res, data } = await this.api(`/api/backup-db/backup/job/${encodeURIComponent(jobId)}`);
+                if (res.status === 503) continue; // a restore elsewhere: keep waiting
+                if (!res.ok) throw new Error(this.errorText(res, data, 'Lost track of the backup. Check the history in a moment.'));
+                if (data.status === 'done') {
+                    this.hideProgressModal();
+                    this.showSuccessModal(`Backup completed (${this.formatFileSize(data.size || 0)})`);
+                    this.loadBackupHistory();
+                    this.updateStatistics();
+                    return;
+                }
+                if (data.status === 'failed') throw new Error(data.error || 'Backup failed');
+                const mins = Math.floor((Date.now() - started) / 60000);
+                text.textContent = `Backing up... ${this.formatFileSize(data.bytes || 0)} exported` +
+                    (mins ? ` (${mins} min)` : '');
+            }
+        }
+
+        /** Re-open the progress window for a backup this user started earlier. */
+        async resumeRunningJob() {
+            const { res, data } = await this.api('/api/backup-db/backup/jobs').catch(() => ({ res: { ok: false }, data: {} }));
+            const job = res.ok && data.jobs && data.jobs[0];
+            if (!job || this.busy) return;
+            this.busy = true;
+            this.showProgressModal();
+            try {
+                await this.followJob(job.jobId);
+            } catch (error) {
+                this.hideProgressModal();
+                this.showAlertModal('Backup failed: ' + error.message, 'error', 'Backup Error');
+            } finally {
+                this.busy = false;
             }
         }
 
@@ -429,15 +495,10 @@
                 this.showAlertModal('Please select a schedule option (Daily, Weekly, or Monthly).', 'info', 'Select Schedule');
                 return;
             }
-
             try {
-                const token = localStorage.getItem("token");
-                const response = await auth.fetchWithAuth('/api/backup-db/backup/schedule', {
+                const { res, data } = await this.api('/api/backup-db/backup/schedule', {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${token}`
-                    },
+                    headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         schedule,
                         backupType: document.getElementById('backupType').value,
@@ -445,17 +506,46 @@
                         storage: document.querySelector('input[name="storage"]:checked').value
                     })
                 });
-
-                const result = await response.json();
-
-                if (result.success) {
-                    this.showSuccessModal(`Backup scheduled for ${schedule} execution`);
-                } else {
-                    throw new Error(result.error || 'Scheduling failed');
-                }
+                if (!res.ok || !data.success) throw new Error(this.errorText(res, data, 'Scheduling failed'));
+                this.showSuccessModal(data.message || `Backup scheduled (${schedule})`);
+                this.renderSchedules(data.schedules || []);
             } catch (error) {
                 this.showAlertModal('Scheduling failed: ' + error.message, 'error', 'Schedule Error');
             }
+        }
+
+        async loadSchedules() {
+            const { res, data } = await this.api('/api/backup-db/backup/schedules').catch(() => ({ res: { ok: false }, data: {} }));
+            if (res.ok) this.renderSchedules(data.schedules || []);
+        }
+
+        renderSchedules(list) {
+            const box = document.getElementById('scheduleList');
+            if (!box) return;
+            const when = { hourly: 'Every hour', daily: 'Every day at midnight', weekly: 'Every Sunday at midnight', monthly: 'On the 1st of every month at midnight' };
+            if (!list.length) {
+                box.innerHTML = '<p class="text-gray-500">No scheduled backups for this class.</p>';
+                return;
+            }
+            box.innerHTML = list.map((s) => `
+                <div class="flex items-center justify-between p-2 bg-gray-50 rounded border">
+                    <span>
+                        <b>${esc(when[s.schedule] || s.schedule)}</b> –
+                        ${esc(s.backupType)}${s.compression ? ', compressed' : ''}, ${esc(s.storage)}
+                        <span class="text-gray-500">(set by ${esc(s.createdBy || '?')})</span>
+                    </span>
+                    <button class="text-red-600 hover:text-red-800" title="Remove schedule" data-unschedule="${esc(s.schedule)}">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>`).join('');
+        }
+
+        async removeSchedule(schedule) {
+            const { res, data } = await this.api(`/api/backup-db/backup/schedule/${encodeURIComponent(schedule)}`, { method: 'DELETE' });
+            if (!res.ok || !data.success) {
+                return this.showAlertModal(this.errorText(res, data, 'Could not remove the schedule.'), 'error', 'Schedule Error');
+            }
+            this.renderSchedules(data.schedules || []);
         }
 
         async loadBackupHistory() {
@@ -463,40 +553,33 @@
             if (!historyContainer || !historyContainer.offsetParent) return;
 
             try {
-                const token = localStorage.getItem("token");
-                const response = await auth.fetchWithAuth('/api/backup-db/backups', {
-                    method: "GET",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": `Bearer ${token}`
-                    }
-                });
-                const data = await response.json();
+                const { res, data } = await this.api('/api/backup-db/backups');
+                if (!res.ok) throw new Error(this.errorText(res, data, 'Failed to load backup history.'));
 
                 if (data.backups && data.backups.length > 0) {
-                    const sorted = data.backups.sort(
-                        (a, b) => new Date(b.created) - new Date(a.created)
-                    );
+                    const sorted = data.backups.sort((a, b) => new Date(b.modified) - new Date(a.modified));
                     historyContainer.innerHTML = sorted.map(backup => `
                         <div class="flex items-center justify-between p-3 bg-gray-50 rounded-lg border">
-                            <div class="flex items-center">
+                            <div class="flex items-center min-w-0">
                                 <div class="p-2 rounded-full mr-3">
-                                    <i class="fas fa-database text-blue-600"></i>
+                                    <i class="fas ${backup.preRestore ? 'fa-shield-alt text-amber-600' : 'fa-database text-blue-600'}"></i>
                                 </div>
-                                <div>
-                                    <p class="font-medium text-sm text-gray-900">${backup.filename}</p>
+                                <div class="min-w-0">
+                                    <p class="font-medium text-sm text-gray-900 truncate" title="${esc(backup.filename)}">${esc(backup.filename)}</p>
                                     <p class="text-sm text-gray-500">
-                                        ${this.formatFileSize(backup.size)} • ${this.formatDate(backup.created)} 
+                                        ${this.formatFileSize(backup.size)} • ${esc(this.formatDate(backup.modified))}
+                                        ${backup.source === 'cloud' ? ' • cloud' : ''}
+                                        ${backup.preRestore ? ' • <span class="text-amber-700">safety backup taken before a restore</span>' : ''}
                                     </p>
                                 </div>
                             </div>
                             <div class="flex space-x-2">
-                                <button class="download-btn text-blue-600 hover:text-blue-800" 
-                                        data-filename="${backup.filename}">
+                                <button class="download-btn text-blue-600 hover:text-blue-800" title="Download"
+                                        data-filename="${esc(backup.filename)}">
                                     <i class="fas fa-download"></i>
                                 </button>
-                                <button class="delete-btn text-red-600 hover:text-red-800" 
-                                        data-filename="${backup.filename}">
+                                <button class="delete-btn text-red-600 hover:text-red-800" title="Delete"
+                                        data-filename="${esc(backup.filename)}">
                                     <i class="fas fa-trash"></i>
                                 </button>
                             </div>
@@ -511,46 +594,21 @@
                     `;
                 }
             } catch (error) {
-                this.showAlertModal('Failed to load backup history. Please try again.', 'error', 'Load Error');
-            }
-
-            const backupHistory = document.getElementById('backupHistory');
-            if (!backupHistory.dataset.eventsBound) {
-                backupHistory.addEventListener('click', (e) => {
-                    const downloadBtn = e.target.closest('.download-btn');
-                    const deleteBtn = e.target.closest('.delete-btn');
-
-                    if (downloadBtn) this.downloadBackup(downloadBtn.dataset.filename);
-                    if (deleteBtn) this.deleteBackup(deleteBtn.dataset.filename);
-                });
-                backupHistory.dataset.eventsBound = "true";
+                historyContainer.innerHTML = `<p class="text-sm text-red-600">${esc(error.message)}</p>`;
             }
         }
 
         async downloadBackup(filename) {
             try {
-                const token = localStorage.getItem("token");
-                const response = await auth.fetchWithAuth(`/api/backup-db/backup/download/${filename}`, {
-                    method: "GET",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": `Bearer ${token}`
-                    }
-                });
-                if (response.ok) {
-                    const blob = await response.blob();
-                    const url = window.URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = filename;
-                    document.body.appendChild(a);
-                    a.click();
-                    document.body.removeChild(a);
-                    window.URL.revokeObjectURL(url);
-                    this.showSuccessModal('Download successful!');
-                } else {
-                    throw new Error('Download failed');
-                }
+                const { res, data } = await this.api(`/api/backup-db/backup/download-link/${encodeURIComponent(filename)}`, { method: 'POST' });
+                if (!res.ok || !data.url) throw new Error(this.errorText(res, data, 'Download failed'));
+                // The browser saves the file itself (streamed to disk, any size).
+                const a = document.createElement('a');
+                a.href = data.url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
             } catch (error) {
                 this.showAlertModal('Download failed: ' + error.message, 'error', 'Download Error');
             }
@@ -559,24 +617,11 @@
         async deleteBackup(filename) {
             this.showConfirmDelete(filename, async () => {
                 try {
-                    const token = localStorage.getItem("token");
-                    const response = await auth.fetchWithAuth(`/api/backup-db/backup/${filename}`, {
-                        method: 'DELETE',
-                        headers: {
-                            "Content-Type": "application/json",
-                            "Authorization": `Bearer ${token}`
-                        }
-                    });
-
-                    const result = await response.json();
-
-                    if (result.success) {
-                        this.showSuccessModal('Backup deleted successfully');
-                        this.loadBackupHistory();
-                        this.updateStatistics();
-                    } else {
-                        throw new Error(result.error || 'Delete failed');
-                    }
+                    const { res, data } = await this.api(`/api/backup-db/backup/${encodeURIComponent(filename)}`, { method: 'DELETE' });
+                    if (!res.ok || !data.success) throw new Error(this.errorText(res, data, 'Delete failed'));
+                    this.showSuccessModal('Backup deleted successfully');
+                    this.loadBackupHistory();
+                    this.updateStatistics();
                 } catch (error) {
                     this.showAlertModal('Delete failed: ' + error.message, 'error', 'Delete Error');
                 }
@@ -585,22 +630,14 @@
 
         async updateStatistics() {
             try {
-                const token = localStorage.getItem("token");
-                const response = await auth.fetchWithAuth('/api/backup-db/backup/stats', {
-                    method: "GET",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": `Bearer ${token}`
-                    }
-                });
-                const stats = await response.json();
-
+                const { res, data: stats } = await this.api('/api/backup-db/backup/stats');
+                if (!res.ok) return;
                 document.getElementById('successCount').textContent = stats.successfulBackups || 0;
                 document.getElementById('storageUsed').textContent = this.formatFileSize(stats.totalStorage || 0);
                 document.getElementById('lastBackup').textContent = stats.lastBackup ?
                     this.formatDate(stats.lastBackup) : 'Never';
             } catch (error) {
-                this.showAlertModal('Failed to load statistics. Please refresh.', 'error', 'Stats Error');
+                console.error('Failed to load backup statistics:', error);
             }
         }
 
@@ -616,32 +653,6 @@
             const modal = document.getElementById('progressModal');
             modal.classList.add('hidden');
             modal.classList.remove('flex');
-            document.getElementById('progressText').textContent = 'Initializing backup...';
-        }
-
-        simulateProgress() {
-            const progressText = document.getElementById('progressText');
-            const steps = [
-                'Connecting to database...',
-                'Analyzing database structure...',
-                'Exporting data...',
-                'Compressing backup...',
-                'Finalizing backup...'
-            ];
-            let step = 0;
-            const interval = setInterval(() => {
-                if (step < steps.length) {
-                    progressText.textContent = steps[step++];
-                } else {
-                    clearInterval(interval);
-                    progressText.textContent = 'Completing backup...';
-                }
-            }, 600);
-        }
-
-        cancelBackup() {
-            this.hideProgressModal();
-            this.showAlertModal('The backup operation was cancelled.', 'info', 'Backup Cancelled');
         }
 
         // ── Success Modal ───────────────────────────────────────────────────
