@@ -54,6 +54,7 @@ SERVER_MODE=auto
 GITHUB_REPO=hicadsystems/DSA-PAYROLL
 GITHUB_PAT=...            # or GITHUB_RUNNER_TOKEN
 RUNNER_LABEL=dsa-payroll
+SUPER_ADMIN_ROLES=Administrator   # the overall admin role
 ```
 
 `LOCAL_IP`, `LOCAL_DOMAIN`, `BIND_ADDRESS`, `HTTPS_PORT` and `HTTP_PORT` are written

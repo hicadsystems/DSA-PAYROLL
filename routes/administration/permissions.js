@@ -5,6 +5,7 @@ const express = require("express");
 //const path = require('path');
 const pool = require('../../config/db');
 const verifyToken = require('../../middware/authentication');
+const { requireAdminMenu, denySuperAdmin } = require('../../middware/adminAuth');
 const router = express.Router();
 
 // Get all menu items
@@ -84,7 +85,9 @@ router.get("/my-menus", verifyToken, async (req, res) => {
 });
 
 // Save role permissions (bulk update)
-router.post("/role-permissions/:roleId", verifyToken, async (req, res) => {
+// Needs the Role Management menu; a super-admin role's permissions only by a
+// super admin (middware/adminAuth.js).
+router.post("/role-permissions/:roleId", verifyToken, requireAdminMenu("role-management"), async (req, res) => {
   const { roleId } = req.params;
   const { menuItemIds } = req.body;
 
@@ -93,6 +96,9 @@ router.post("/role-permissions/:roleId", verifyToken, async (req, res) => {
   }
 
   try {
+    const [cur] = await pool.query("SELECT name FROM roles WHERE id = ?", [roleId]);
+    if (!cur.length) return res.status(404).json({ error: "Role not found" });
+    if (denySuperAdmin(req, res, "change a super-admin role's permissions", cur[0].name)) return;
     await pool.query("DELETE FROM role_menu_permissions WHERE role_id = ?", [roleId]);
 
     if (menuItemIds.length > 0) {
