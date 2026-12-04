@@ -1,430 +1,287 @@
-const fs = require('fs');
-const path = require('path');
-const zlib = require('zlib');
-const { spawn } = require('child_process');
-const express = require('express');
-const cron = require('node-cron');
-const mysql = require('mysql2/promise');
-const verifyToken = require('../../middware/authentication');
-const pool = require('../../config/db');
+// ============================================================================
+// routes/utilities/backup-db.js   (mounted at /api/backup-db)
+//
+// Database Backup page.
+//   - Needs the "Database Backup" menu (or a backup super admin role).
+//   - One backup or restore at a time (lib/maintenance.js). Backups read a
+//     snapshot and lock nothing, so people keep working.
+//   - A class backup also holds the master database from the same moment.
+//   - Download/delete only reach this class's own backup files.
+//   - Schedules are kept in backups/schedules.json, so a restart keeps them,
+//     and each class has its own.
+// ============================================================================
+
+const fs = require("fs");
+const path = require("path");
+const express = require("express");
+const cron = require("node-cron");
+const mysql = require("mysql2/promise");
+const verifyToken = require("../../middware/authentication");
+const { requireMenu } = require("../../middware/backupAuth");
+const maintenance = require("../../lib/maintenance");
+const dbConfig = require("../../config/db-config");
+const pool = require("../../config/db");
+const {
+  LOCAL_DIR,
+  BACKUP_TYPES,
+  createBackup,
+  listBackups,
+  resolveBackupFile,
+  classNames,
+} = require("../../services/backup/backupRunner");
 
 const router = express.Router();
+const canBackup = [verifyToken, requireMenu("database-backup")];
 
-// CONFIG: adjust if your config path differs
-const dbConfig = require('../../config/db-config');
-
-// ROOT dirs (always point to project root)
-const ROOT_BACKUP_DIR = path.resolve(process.cwd(), 'backups');
-const ROOT_CLOUD_BACKUP_DIR = path.resolve(process.cwd(), 'cloud_backups');
-
-// ensure folders exist
-if (!fs.existsSync(ROOT_BACKUP_DIR)) fs.mkdirSync(ROOT_BACKUP_DIR, { recursive: true });
-if (!fs.existsSync(ROOT_CLOUD_BACKUP_DIR)) fs.mkdirSync(ROOT_CLOUD_BACKUP_DIR, { recursive: true });
-
-console.log('Local backups dir:', ROOT_BACKUP_DIR);
-console.log('Cloud backups dir:', ROOT_CLOUD_BACKUP_DIR);
-
-const scheduledJobs = {}; // keep track of cron jobs
-
-//Helper Functions
-function listFilesInDir(dir, dbName = null) {
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir)
-    .filter(f => fs.statSync(path.join(dir, f)).isFile())
-    .filter(f => dbName ? f.startsWith(`${dbName}_`) : true) // Filter by database name if provided
-    .map((file) => {
-      const stats = fs.statSync(path.join(dir, file));
-      return {
-        filename: file,
-        size: stats.size,
-        created: stats.birthtime,
-        modified: stats.mtime
-      };
-    })
-    .sort((a, b) => b.modified - a.modified); // newest first
+async function classOf(req) {
+  const names = await classNames();
+  const db = req.current_class;
+  return { db, name: names[db] || db };
 }
 
-function getLatestStats(dir, dbName = null) {
-  const files = listFilesInDir(dir, dbName);
-  if (files.length === 0) {
-    return {
-      successfulBackups: 0,
-      totalStorage: 0,
-      lastBackup: null,
-      lastFile: null
-    };
+function userOf(req) {
+  return { id: req.user_id, name: req.user_fullname || req.user_id };
+}
+
+function sendError(res, err, fallback) {
+  const status = err && err.status ? err.status : 500;
+  if (status >= 500) console.error(fallback, err);
+  res.status(status).json({ success: false, error: (err && err.message) || fallback });
+}
+
+// ----------------------------------------------------------------------------
+// Scheduled backups
+// ----------------------------------------------------------------------------
+const SCHEDULE_FILE = path.join(LOCAL_DIR, "schedules.json");
+const CRON = {
+  hourly: "0 * * * *",
+  daily: "0 0 * * *",
+  weekly: "0 0 * * 0",
+  monthly: "0 0 1 * *",
+};
+const jobs = new Map(); // "db|schedule" → cron task
+
+function loadSchedules() {
+  try {
+    const list = JSON.parse(fs.readFileSync(SCHEDULE_FILE, "utf8"));
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
   }
-
-  const latest = files[0];
-  // totalStorage = size of latest (since you want latest stats), but we can keep aggregate if needed
-  return {
-    successfulBackups: 1,
-    totalStorage: latest.size,
-    lastBackup: latest.modified,
-    lastFile: latest.filename
-  };
 }
 
-/* Runs the actual mysqldump, returns a Promise that resolves with { path, filename } or rejects */
-function runBackup({ dbName, friendlyName, backupType = 'full', compression = false, storage = 'local' }) {
-  return new Promise((resolve, reject) => {
+function saveSchedules(list) {
+  fs.writeFileSync(SCHEDULE_FILE, JSON.stringify(list, null, 2));
+}
+
+function startJob(s) {
+  const key = `${s.db}|${s.schedule}`;
+  if (jobs.has(key)) jobs.get(key).stop();
+  const task = cron.schedule(CRON[s.schedule], async () => {
+    let op;
     try {
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      let filename = `${friendlyName}_${backupType}_${timestamp}.sql`;
-      if (compression) filename += '.gz';
-
-      const backupDir = storage === 'cloud' ? ROOT_CLOUD_BACKUP_DIR : ROOT_BACKUP_DIR;
-      if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
-
-      const backupPath = path.join(backupDir, filename);
-
-      // build args for mysqldump
-      const args = [
-        '-u', process.env.DB_USER || dbConfig.user,
-        `-p${process.env.DB_PASSWORD || dbConfig.password}`,
-        dbName
-      ];
-
-      if (backupType === 'structure') {
-        args.push('--no-data');
-      } else if (backupType === 'data') {
-        args.push('--no-create-info');
-      }
-      // 'full' uses default mysqldump behavior (structure + data)
-
-      const dump = spawn('mysqldump', args);
-
-      const outStream = fs.createWriteStream(backupPath);
-      const gzip = compression ? zlib.createGzip() : null;
-
-      let childExitCode = null;
-      let responded = false;
-
-      dump.on('error', (err) => {
-        if (!responded) {
-          responded = true;
-          reject(new Error('Backup process error: ' + err.message));
-        }
+      op = await maintenance.waitAndAcquire({
+        kind: "backup",
+        label: `Scheduled backup of ${s.className}`,
+        by: { id: "scheduler", name: "Scheduler" },
       });
-
-      dump.on('close', (code) => {
-        childExitCode = code;
-        // only decide after file stream finishes
-        // if no compression, the outStream will end when dump stdout ends
+      const r = await createBackup({
+        classDb: s.db,
+        className: s.className,
+        backupType: s.backupType,
+        compression: s.compression,
+        storage: s.storage,
+        purpose: "scheduled",
+        user: { id: "scheduler", name: `Scheduled (${s.createdBy || "?"})` },
       });
-
-      outStream.on('error', (err) => {
-        if (!responded) {
-          responded = true;
-          reject(new Error('File write error: ' + err.message));
-        }
-      });
-
-      outStream.on('finish', () => {
-        if (responded) return;
-        if (childExitCode === 0 || childExitCode === null) {
-          responded = true;
-          resolve({ path: backupPath, filename });
-        } else {
-          responded = true;
-          reject(new Error('mysqldump failed with exit code ' + childExitCode));
-        }
-      });
-
-      // pipe streams
-      if (compression) {
-        dump.stdout.pipe(gzip).pipe(outStream);
-      } else {
-        dump.stdout.pipe(outStream);
-      }
-
-      // safety: if dump already closed and outStream already finished, ensure we resolve
-      // (handled via 'finish' and childExitCode)
+      console.log(`✅ Scheduled ${s.schedule} backup of ${s.className}: ${r.filename}`);
     } catch (err) {
-      return reject(err);
+      console.error(`❌ Scheduled ${s.schedule} backup of ${s.className} failed:`, err.message);
+    } finally {
+      if (op) maintenance.release(op.id);
     }
   });
+  jobs.set(key, task);
 }
 
-//Helpers
-async function getDbToClassMap() {
-  const masterDb = pool.getMasterDb();
-  pool.useDatabase(masterDb);
-  const [dbClasses] = await pool.query('SELECT db_name, classname FROM py_payrollclass');
-  
-  const dbToClassMap = {};
-  dbClasses.forEach(row => {
-    dbToClassMap[row.db_name] = row.classname;
-  });
-  
-  return dbToClassMap;
+for (const s of loadSchedules()) {
+  if (CRON[s.schedule]) startJob(s);
 }
 
-//Routes
-// GET current database name from JWT token
-router.get('/database', verifyToken, async (req, res) => {
+// ----------------------------------------------------------------------------
+// Routes
+// ----------------------------------------------------------------------------
+router.get("/database", ...canBackup, async (req, res) => {
   try {
-    const currentClass = req.current_class;
-    
-    // Get friendly name for the database
-    const dbToClassMap = await getDbToClassMap();
-
-    const friendlyName = dbToClassMap[currentClass] || 'Unknown Class';
-
-    res.json({ 
-      database: currentClass,
-      class_name: friendlyName,
+    const cls = await classOf(req);
+    res.json({
+      database: cls.db,
+      class_name: cls.name,
       primary_class: req.primary_class,
-      user_info: {
-        user_id: req.user_id,
-        full_name: req.user_fullname,
-        role: req.user_role
-      }
+      master: pool.getMasterDb(),
+      user_info: { user_id: req.user_id, full_name: req.user_fullname, role: req.user_role },
     });
-  } catch (error) {
-    console.error('Error getting database info:', error);
-    res.json({ 
-      database: 'Error',
-      class_name: 'Error',
-      error: error.message 
-    });
+  } catch (err) {
+    sendError(res, err, "Could not read the payroll class.");
   }
 });
 
-/*
-  POST /backup/mysql
-  Body: { backupType, compression (bool), storage: 'local'|'cloud' }
-*/
-router.post('/backup/mysql', verifyToken, async (req, res) => {
+/* POST /backup/mysql   { backupType, compression, storage } */
+router.post("/backup/mysql", ...canBackup, async (req, res) => {
+  const { backupType = "full", compression = false, storage = "local" } = req.body || {};
+  if (!BACKUP_TYPES.has(backupType)) {
+    return res.status(400).json({ success: false, error: "Unknown backup type." });
+  }
+  let op;
   try {
-    const { backupType = 'full', compression = false, storage = 'local' } = req.body || {};
-    const dbName = req.current_class;
-
-    // Get friendly name for the database
-    const dbToClassMap = await getDbToClassMap();
-
-    const friendlyName = dbToClassMap[dbName] || dbName;
-
-    const result = await runBackup({ 
-      dbName, 
-      friendlyName, 
-      backupType, 
-      compression, 
-      storage 
+    const cls = await classOf(req);
+    op = maintenance.acquire({ kind: "backup", label: `Backup of ${cls.name}`, by: userOf(req) });
+    const r = await createBackup({
+      classDb: cls.db,
+      className: cls.name,
+      backupType,
+      compression: compression === true || compression === "true",
+      storage: storage === "cloud" ? "cloud" : "local",
+      purpose: "manual",
+      user: userOf(req),
     });
-    
-    return res.json({ 
+    res.json({
       success: true,
-      message: 'Backup completed successfully',
-      filename: result.filename, 
-      path: result.path,
-      class_name: friendlyName
+      message: "Backup completed successfully",
+      filename: r.filename,
+      size: r.size,
+      databases: r.databases,
+      class_name: cls.name,
     });
   } catch (err) {
-    console.error('Backup failed:', err);
-    return res.status(500).json({ success: false, error: err.message || 'Backup process failed' });
+    sendError(res, err, "Backup failed.");
+  } finally {
+    if (op) maintenance.release(op.id);
   }
 });
 
-/*
-  POST /backup/schedule
-  Body: { schedule: 'hourly'|'daily'|'weekly', backupType, compression, storage }
-*/
-router.post('/backup/schedule', verifyToken, async (req, res) => {
+/* POST /backup/schedule   { schedule, backupType, compression, storage } */
+router.post("/backup/schedule", ...canBackup, async (req, res) => {
   try {
-    const { schedule, backupType = 'full', compression = false, storage = 'local' } = req.body || {};
-    const dbName = req.current_class;
-
-    // Get friendly name for the database
-    const dbToClassMap = await getDbToClassMap();
-
-    const friendlyName = dbToClassMap[dbName] || dbName;
-
-    const scheduleMap = {
-      hourly: '0 * * * *',
-      daily: '0 0 * * *',
-      weekly: '0 0 * * 0'
+    const { schedule, backupType = "full", compression = false, storage = "local" } = req.body || {};
+    if (!CRON[schedule]) {
+      return res.status(400).json({ success: false, error: "Choose hourly, daily, weekly or monthly." });
+    }
+    if (!BACKUP_TYPES.has(backupType)) {
+      return res.status(400).json({ success: false, error: "Unknown backup type." });
+    }
+    const cls = await classOf(req);
+    const entry = {
+      db: cls.db,
+      className: cls.name,
+      schedule,
+      backupType,
+      compression: compression === true || compression === "true",
+      storage: storage === "cloud" ? "cloud" : "local",
+      createdBy: req.user_fullname || req.user_id,
+      createdAt: new Date().toISOString(),
     };
-
-    const cronExp = scheduleMap[schedule];
-    if (!cronExp) return res.status(400).json({ success: false, error: 'Invalid schedule option' });
-
-    // stop old job if exists
-    if (scheduledJobs[schedule]) {
-      try { scheduledJobs[schedule].stop(); } catch (e) { /* ignore */ }
-    }
-
-    const job = cron.schedule(cronExp, async () => {
-      console.log(`Running scheduled backup for ${friendlyName} (${schedule})`);
-      try {
-        await runBackup({ dbName, friendlyName, backupType, compression, storage });
-        console.log(`Scheduled backup finished for ${friendlyName}`);
-      } catch (err) {
-        console.error(`Scheduled backup failed for ${friendlyName}:`, err);
-      }
-    });
-
-    scheduledJobs[schedule] = job;
-
-    res.json({ 
-      success: true, 
-      message: `Backup scheduled (${schedule}) for ${friendlyName}`,
-      class_name: friendlyName
+    const list = loadSchedules().filter((s) => !(s.db === cls.db && s.schedule === schedule));
+    list.push(entry);
+    saveSchedules(list);
+    startJob(entry);
+    res.json({
+      success: true,
+      message: `Backup scheduled (${schedule}) for ${cls.name}`,
+      class_name: cls.name,
+      schedules: list.filter((s) => s.db === cls.db),
     });
   } catch (err) {
-    console.error('Schedule error:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendError(res, err, "Could not save the schedule.");
   }
 });
 
-// Get list of backups for current database only
-router.get('/backups', verifyToken, async (req, res) => {
-  const dbName = req.current_class;
-  
-  // Get friendly name for the database
-  const dbToClassMap = await getDbToClassMap();
-
-  const friendlyName = dbToClassMap[dbName] || dbName;
-
-  const dirs = [
-    { type: 'local', dir: ROOT_BACKUP_DIR },
-    { type: 'cloud', dir: ROOT_CLOUD_BACKUP_DIR }
-  ];
-
-  let backups = [];
-
-  dirs.forEach(({ type, dir }) => {
-    if (!fs.existsSync(dir)) return;
-
-    const files = fs.readdirSync(dir);
-    files.forEach(file => {
-      // Filter files that belong to the current database (check both raw dbName and friendlyName)
-      if (file.startsWith(`${dbName}_`) || file.startsWith(`${friendlyName}_`)) {
-        const filePath = path.join(dir, file);
-        const stats = fs.statSync(filePath);
-
-        backups.push({
-          filename: file,
-          size: stats.size,
-          created: stats.birthtime,
-          modified: stats.mtime,
-          source: type
-        });
-      }
-    });
-  });
-
-  // sort newest → oldest
-  backups.sort((a, b) => b.modified - a.modified);
-
-  res.json({ 
-    backups,
-    database: dbName,
-    class_name: friendlyName
-  });
+router.get("/backup/schedules", ...canBackup, (req, res) => {
+  res.json({ schedules: loadSchedules().filter((s) => s.db === req.current_class) });
 });
 
-
-// Get backup statistics for current database only
-router.get('/backup/stats', verifyToken, async (req, res) => {
-  const dbName = req.current_class;
-  
-  // Get friendly name for the database
-  const dbToClassMap = await getDbToClassMap();
-
-  const friendlyName = dbToClassMap[dbName] || dbName;
-
-  const dirs = [ROOT_BACKUP_DIR, ROOT_CLOUD_BACKUP_DIR];
-
-  let totalStorage = 0;
-  let lastBackup = null;
-  let successfulBackups = 0;
-
-  dirs.forEach(dir => {
-    if (!fs.existsSync(dir)) return;
-
-    const files = fs.readdirSync(dir);
-    files.forEach(file => {
-      // Filter files that belong to the current database (check both raw dbName and friendlyName)
-      if (file.startsWith(`${dbName}_`) || file.startsWith(`${friendlyName}_`)) {
-        const filePath = path.join(dir, file);
-        const stats = fs.statSync(filePath);
-
-        successfulBackups++;
-        totalStorage += stats.size;
-
-        if (!lastBackup || stats.mtime > lastBackup) {
-          lastBackup = stats.mtime;
-        }
-      }
-    });
-  });
-
-  res.json({
-    successfulBackups,
-    totalStorage,
-    lastBackup,
-    database: dbName,
-    class_name: friendlyName
-  });
-});
-
-/*
-  Download and Delete routes (use ROOT dirs)
-*/
-router.get('/backup/download/:filename', verifyToken, (req, res) => {
-  const { filename } = req.params;
-  const localPath = path.join(ROOT_BACKUP_DIR, filename);
-  const cloudPath = path.join(ROOT_CLOUD_BACKUP_DIR, filename);
-
-  let filePath = null;
-  if (fs.existsSync(localPath)) filePath = localPath;
-  if (fs.existsSync(cloudPath)) filePath = cloudPath;
-
-  if (!filePath) return res.status(404).json({ success: false, error: 'File not found' });
-
-  res.download(filePath, filename, (err) => {
-    if (err) {
-      console.error('Download error:', err);
-      res.status(500).json({ success: false, error: 'Download failed' });
-    }
-  });
-});
-
-router.delete('/backup/:filename', verifyToken, (req, res) => {
-  const { filename } = req.params;
-  const localPath = path.join(ROOT_BACKUP_DIR, filename);
-  const cloudPath = path.join(ROOT_CLOUD_BACKUP_DIR, filename);
-
-  let filePath = null;
-  if (fs.existsSync(localPath)) filePath = localPath;
-  if (fs.existsSync(cloudPath)) filePath = cloudPath;
-
-  if (!filePath) return res.status(404).json({ success: false, error: 'File not found' });
-
+router.delete("/backup/schedule/:schedule", ...canBackup, (req, res) => {
   try {
-    fs.unlinkSync(filePath);
-    res.json({ success: true, message: 'Backup deleted successfully' });
+    const { schedule } = req.params;
+    const key = `${req.current_class}|${schedule}`;
+    if (jobs.has(key)) {
+      jobs.get(key).stop();
+      jobs.delete(key);
+    }
+    const list = loadSchedules().filter((s) => !(s.db === req.current_class && s.schedule === schedule));
+    saveSchedules(list);
+    res.json({ success: true, schedules: list.filter((s) => s.db === req.current_class) });
   } catch (err) {
-    console.error('Delete error:', err);
-    res.status(500).json({ success: false, error: 'Delete failed' });
+    sendError(res, err, "Could not remove the schedule.");
   }
 });
 
-/*
-  Health check - verify DB connection
-*/
-router.get('/health', verifyToken, async (req, res) => {
+router.get("/backups", ...canBackup, async (req, res) => {
+  try {
+    const cls = await classOf(req);
+    res.json({ backups: listBackups(cls.db, cls.name), database: cls.db, class_name: cls.name });
+  } catch (err) {
+    sendError(res, err, "Could not list backups.");
+  }
+});
+
+router.get("/backup/stats", ...canBackup, async (req, res) => {
+  try {
+    const cls = await classOf(req);
+    const files = listBackups(cls.db, cls.name);
+    res.json({
+      successfulBackups: files.length,
+      totalStorage: files.reduce((s, f) => s + f.size, 0),
+      lastBackup: files.length ? files[0].modified : null,
+      database: cls.db,
+      class_name: cls.name,
+    });
+  } catch (err) {
+    sendError(res, err, "Could not read backup statistics.");
+  }
+});
+
+router.get("/backup/download/:filename", ...canBackup, async (req, res) => {
+  try {
+    const cls = await classOf(req);
+    const file = resolveBackupFile(req.params.filename, cls.db, cls.name);
+    if (!file) return res.status(404).json({ success: false, error: "File not found" });
+    res.download(file, path.basename(file), (err) => {
+      if (err && !res.headersSent) res.status(500).json({ success: false, error: "Download failed" });
+    });
+  } catch (err) {
+    sendError(res, err, "Download failed.");
+  }
+});
+
+router.delete("/backup/:filename", ...canBackup, async (req, res) => {
+  try {
+    const cls = await classOf(req);
+    const file = resolveBackupFile(req.params.filename, cls.db, cls.name);
+    if (!file) return res.status(404).json({ success: false, error: "File not found" });
+    fs.unlinkSync(file);
+    res.json({ success: true, message: "Backup deleted successfully" });
+  } catch (err) {
+    sendError(res, err, "Delete failed.");
+  }
+});
+
+router.get("/health", verifyToken, async (req, res) => {
   let connection;
   try {
-    connection = await mysql.createConnection(dbConfig);
+    const config = await dbConfig.getConfig();
+    connection = await mysql.createConnection({
+      host: config.host,
+      port: config.port,
+      user: config.user,
+      password: config.password,
+    });
     await connection.ping();
-    res.json({ status: 'connected', engine: 'mysql' });
+    res.json({ status: "connected", engine: "mysql", operation: maintenance.publicStatus() });
   } catch (err) {
-    console.error('DB connection failed:', err.message);
-    res.json({ status: 'disconnected', engine: 'mysql', error: err.message });
+    res.json({ status: "disconnected", engine: "mysql", error: err.message });
   } finally {
-    if (connection) await connection.end();
+    if (connection) await connection.end().catch(() => {});
   }
 });
 

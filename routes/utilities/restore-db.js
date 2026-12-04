@@ -1,312 +1,374 @@
+// ============================================================================
+// routes/utilities/restore-db.js   (mounted at /api/restore-db)
+//
+// Database Restore page. A restore is two steps:
+//
+//   POST /analyze   upload a backup (or pick one already on the server).
+//                   The file is read once and checked; the answer lists the
+//                   tables, views, procedures and events it holds, which
+//                   belong to this class and which to the master database.
+//   POST /restore   restore the parts the user ticked, in "replace" or
+//                   "merge" mode. Progress comes over /progress/:id (SSE).
+//
+// Safety rules:
+//   - Needs the "Database Restore" menu (or a backup super admin role).
+//   - The file must come from this class (or be this class + master).
+//     Files that switch to or create other databases, or hold statements a
+//     backup never needs (GRANT, DROP DATABASE, client shell commands...),
+//     are refused.
+//   - Restoring master data (personnel, users, roles, lookups, or anything
+//     other classes read) is a master restore: super admin only, typed
+//     confirmation, and every class is closed to users while it runs.
+//     Any other restore closes only this class.
+//   - One backup or restore at a time; running database work is given time
+//     to finish first.
+//   - A safety backup of what is about to be replaced is always taken first;
+//     if it fails, nothing is restored.
+// ============================================================================
+
 const express = require("express");
 const path = require("path");
 const fs = require("fs");
+const crypto = require("crypto");
+const { AsyncResource } = require("async_hooks");
 const multer = require("multer");
-const { spawn } = require("child_process");
-const dbConfig = require("../../config/db-config");
+const jwt = require("jsonwebtoken");
 const mysql = require("mysql2/promise");
-const router = express.Router();
-const verifyToken = require("../../middware/authentication");
+const { pipeline } = require("stream");
+const dbConfig = require("../../config/db-config");
 const pool = require("../../config/db");
-const sessionContext = pool._getSessionContext();
+const verifyToken = require("../../middware/authentication");
+const { requireMenu, isSuperAdmin, clearCache } = require("../../middware/backupAuth");
+const maintenance = require("../../lib/maintenance");
+const { analyzeDump, openDump, createRestoreFilter } = require("../../services/backup/dumpFormat");
+const { withCredentials, spawnTool, tailCollector } = require("../../services/backup/mysqlCli");
+const {
+  createBackup,
+  listBackups,
+  resolveBackupFile,
+  classNames,
+} = require("../../services/backup/backupRunner");
+
+const router = express.Router();
+const canRestore = [verifyToken, requireMenu("database-restore")];
 
 const RESTORE_DIR = path.join(process.cwd(), "restores");
 const HISTORY_FILE = path.join(RESTORE_DIR, "restore-history.json");
+const MASTER_CONFIRM = "RESTORE MASTER";
+const UPLOAD_TTL_MS = 60 * 60 * 1000;
+const QUIET_WAIT_MS = 60 * 1000;
 
-// Ensure restore directory exists
-if (!fs.existsSync(RESTORE_DIR)) {
-  fs.mkdirSync(RESTORE_DIR, { recursive: true });
+if (!fs.existsSync(RESTORE_DIR)) fs.mkdirSync(RESTORE_DIR, { recursive: true });
+
+// Uploads waiting for a restore are only known to this process, so any
+// upload left from an earlier run can never be restored: remove it.
+for (const f of fs.readdirSync(RESTORE_DIR)) {
+  if (f === path.basename(HISTORY_FILE)) continue;
+  try {
+    const full = path.join(RESTORE_DIR, f);
+    if (fs.statSync(full).isFile()) fs.rmSync(full, { force: true });
+  } catch {}
 }
-
-// SSE sessions for progress tracking
-const activeSessions = new Map();
-
-// Configure multer for file uploads
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, RESTORE_DIR);
-  },
-  filename: (req, file, cb) => {
-    const timestamp = Date.now();
-    const sanitizedName = file.originalname.replace(/[^a-zA-Z0-9.-]/g, "_");
-    cb(null, `${timestamp}_${sanitizedName}`);
-  },
-});
 
 const upload = multer({
-  storage: storage,
-  limits: {
-    fileSize: 10 * 1024 * 1024 * 1024, // 10GB limit
-  },
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, RESTORE_DIR),
+    filename: (req, file, cb) =>
+      cb(null, `${Date.now()}_${crypto.randomBytes(4).toString("hex")}_${file.originalname.replace(/[^a-zA-Z0-9.-]/g, "_")}`),
+  }),
+  limits: { fileSize: 10 * 1024 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    const allowedExtensions = [".sql", ".dump", ".bak", ".gz", ".zip"];
-    const ext = path.extname(file.originalname).toLowerCase();
-
-    if (allowedExtensions.includes(ext) || ext === "") {
-      cb(null, true);
-    } else {
-      cb(
-        new Error("Invalid file type. Please upload a valid backup file."),
-        false,
-      );
-    }
+    const name = file.originalname.toLowerCase();
+    if (name.endsWith(".sql") || name.endsWith(".gz")) return cb(null, true);
+    cb(new Error("Choose a .sql or .sql.gz backup file."), false);
   },
 });
 
-// Helper function to get mapping of db_name to classname
-async function getDbToClassMap() {
-  const masterDb = pool.getMasterDb();
-  pool.useDatabase(masterDb);
-  const [dbClasses] = await pool.query(
-    "SELECT db_name, classname FROM py_payrollclass",
-  );
+// ----------------------------------------------------------------------------
+// State: analysed files waiting for a restore, and progress streams
+// ----------------------------------------------------------------------------
+const pending = new Map(); // uploadId → { userId, classDb, path, temp, label, manifest, at }
+const sessions = new Map(); // sessionId → { userId, clients: [], progress }
 
-  const dbToClassMap = {};
-  dbClasses.forEach((row) => {
-    dbToClassMap[row.db_name] = row.classname;
-  });
+setInterval(() => {
+  for (const [id, p] of pending) {
+    if (Date.now() - p.at > UPLOAD_TTL_MS) dropPending(id);
+  }
+}, 10 * 60 * 1000).unref();
 
-  return dbToClassMap;
+function dropPending(id) {
+  const p = pending.get(id);
+  if (!p) return;
+  pending.delete(id);
+  if (p.temp) fs.rm(p.path, { force: true }, () => {});
 }
 
-// Helper function to get friendly name
-const getFriendlyName = async (dbName) => {
-  const dbToClassMap = await getDbToClassMap();
+function broadcast(sessionId, progress) {
+  const s = sessions.get(sessionId);
+  if (!s) return;
+  s.progress = progress;
+  const data = `data: ${JSON.stringify(progress)}\n\n`;
+  for (const c of s.clients) {
+    try {
+      c.write(data);
+    } catch {}
+  }
+}
 
-  return dbToClassMap[dbName] || dbName;
-};
+function closeSession(sessionId) {
+  setTimeout(() => {
+    const s = sessions.get(sessionId);
+    if (!s) return;
+    for (const c of s.clients) {
+      try {
+        c.end();
+      } catch {}
+    }
+    sessions.delete(sessionId);
+  }, 5000);
+}
 
-// Helper functions for managing restore history
-const loadHistory = async (dbName = null) => {
+// ----------------------------------------------------------------------------
+// History
+// ----------------------------------------------------------------------------
+function loadHistory() {
   try {
-    if (!fs.existsSync(HISTORY_FILE)) {
-      return [];
-    }
-    const data = fs.readFileSync(HISTORY_FILE, "utf8");
-    const allHistory = JSON.parse(data);
-
-    const historyWithNames = await Promise.all(
-      allHistory.map(async (entry) => ({
-        ...entry,
-        class_name: entry.class_name || (await getFriendlyName(entry.database)),
-      })),
-    );
-
-    if (dbName) {
-      return historyWithNames.filter((entry) => entry.database === dbName);
-    }
-
-    return historyWithNames;
-  } catch (err) {
-    console.error("Error loading history:", err);
+    const list = JSON.parse(fs.readFileSync(HISTORY_FILE, "utf8"));
+    return Array.isArray(list) ? list : [];
+  } catch {
     return [];
   }
-};
+}
+function saveHistory(list) {
+  fs.writeFileSync(HISTORY_FILE, JSON.stringify(list, null, 2));
+}
+function addHistory(entry) {
+  const list = loadHistory();
+  list.push({ id: Date.now(), date: new Date().toISOString(), ...entry });
+  saveHistory(list);
+}
 
-const saveHistory = (history) => {
+// ----------------------------------------------------------------------------
+// Helpers
+// ----------------------------------------------------------------------------
+function userOf(req) {
+  return { id: req.user_id, name: req.user_fullname || req.user_id };
+}
+
+function fail(res, status, error, extra = {}) {
+  return res.status(status).json({ success: false, error, ...extra });
+}
+
+async function classDbs() {
+  const config = await dbConfig.getConfig();
+  const set = new Set(Object.values(config.databases || {}).filter(Boolean));
   try {
-    fs.writeFileSync(HISTORY_FILE, JSON.stringify(history, null, 2));
-  } catch (err) {
-    console.error("Error saving history:", err);
+    const [rows] = await pool.query("SELECT db_name FROM py_payrollclass");
+    for (const r of rows) if (r.db_name) set.add(r.db_name);
+  } catch {}
+  return [...set];
+}
+
+/** Lower-case names of tables that exist in any class database other than master. */
+async function otherClassTables(master) {
+  const dbs = (await classDbs()).filter((d) => d !== master);
+  if (!dbs.length) return new Set();
+  const [rows] = await pool.query(
+    `SELECT DISTINCT TABLE_NAME AS t FROM information_schema.TABLES WHERE TABLE_SCHEMA IN (?)`,
+    [dbs],
+  );
+  return new Set(rows.map((r) => String(r.t).toLowerCase()));
+}
+
+/**
+ * Check an analysed file against the class the user is in and describe it
+ * for the page. Returns { manifest, problems }.
+ */
+async function buildManifest(analysis, { target, master, names, label }) {
+  const problems = [...analysis.problems];
+  const warnings = [];
+  const nameOf = (db) => (names[db] ? `${names[db]} (${db})` : db);
+  const allowed = new Set([target, master]);
+
+  const fileDbs = analysis.databases.map((d) => d.name);
+  if (!fileDbs.length || analysis.databases.every((d) => d.items.length === 0)) {
+    problems.push("The file holds no tables. It may not be a database backup.");
   }
-};
+  if (fileDbs.some((d) => !d)) {
+    problems.push(
+      "This file does not say which database it was taken from, so it cannot be checked. " +
+        "Use a backup made by this system or by mysqldump.",
+    );
+  }
+  for (const db of fileDbs) {
+    if (db && !allowed.has(db)) {
+      problems.push(
+        `This backup is from ${nameOf(db)}, but you are logged in to ${nameOf(target)}. ` +
+          "Log in to that class to restore it.",
+      );
+    }
+  }
+  if (target !== master && fileDbs.length && fileDbs.every((d) => d === master)) {
+    problems.push(
+      `This backup only holds the master database (${nameOf(master)}). ` +
+        "Log in to that class to restore it.",
+    );
+  }
+  for (const db of [...analysis.usedDbs, ...analysis.createdDbs]) {
+    if (!allowed.has(db)) problems.push(`The file switches to another database (${db}).`);
+  }
+  if (!analysis.completed) {
+    if (analysis.format === "hicad") problems.push("The backup file is incomplete (it was cut short).");
+    else warnings.push("The file does not end with mysqldump's \"Dump completed\" line. It may be incomplete.");
+  }
 
-const addToHistory = async (entry) => {
-  const allHistory = await loadHistory();
+  const shared = await otherClassTables(master);
+  const masterTables = new Set(pool.getMasterTables().map((t) => t.toLowerCase()));
 
-  const newEntry = {
-    ...entry,
-    id: Date.now(),
-    date: new Date().toISOString(),
-    class_name: await getFriendlyName(entry.database),
+  // Triggers on the live tables run for every row a merge adds.
+  const liveTriggers = new Map(); // "db|table" → count
+  try {
+    const [trg] = await pool.query(
+      `SELECT EVENT_OBJECT_SCHEMA AS db, EVENT_OBJECT_TABLE AS t, COUNT(*) AS n
+         FROM information_schema.TRIGGERS
+        WHERE EVENT_OBJECT_SCHEMA IN (?)
+        GROUP BY EVENT_OBJECT_SCHEMA, EVENT_OBJECT_TABLE`,
+      [[...allowed]],
+    );
+    for (const r of trg) liveTriggers.set(`${r.db}|${String(r.t).toLowerCase()}`, Number(r.n));
+  } catch {}
+
+  const databases = analysis.databases
+    .filter((d) => d.name && allowed.has(d.name))
+    .map((d) => {
+      const isMaster = d.name === master;
+      return {
+        name: d.name,
+        className: names[d.name] || d.name,
+        role: d.name === target ? (isMaster ? "class+master" : "class") : "master",
+        items: d.items.map((it) => {
+          let sharedItem = false;
+          if (isMaster) {
+            if (it.kind === "routines" || it.kind === "events") sharedItem = true;
+            else {
+              const n = String(it.name).toLowerCase();
+              sharedItem = masterTables.has(n) || !shared.has(n);
+            }
+          }
+          return {
+            key: it.key,
+            kind: it.kind,
+            name: it.name,
+            bytes: it.bytes,
+            hasData: it.hasData,
+            hasStructure: it.hasStructure,
+            liveTriggers:
+              it.kind === "table" ? liveTriggers.get(`${d.name}|${String(it.name).toLowerCase()}`) || 0 : 0,
+            shared: sharedItem,
+            // Restoring it changes data other classes use (or another class's data).
+            affectsAllClasses: isMaster && (sharedItem || target !== master),
+          };
+        }),
+      };
+    });
+
+  const meta = analysis.meta || {};
+  return {
+    problems,
+    manifest: {
+      file: label,
+      format: analysis.format,
+      gzip: analysis.gzip,
+      fileBytes: analysis.fileBytes,
+      createdAt: meta.createdAt || null,
+      createdBy: meta.createdBy || null,
+      backupType: meta.type || null,
+      sourceClass: meta.class || analysis.headerDb || null,
+      target,
+      targetClassName: names[target] || target,
+      master,
+      masterClassName: names[master] || master,
+      databases,
+      warnings,
+      problems,
+    },
   };
-
-  allHistory.push(newEntry);
-  saveHistory(allHistory);
-  return allHistory;
-};
-
-// Broadcast progress to SSE clients
-function broadcastProgress(sessionId, progress) {
-  const session = activeSessions.get(sessionId);
-  if (!session) return;
-
-  session.progress = progress;
-  const data = `data: ${JSON.stringify(progress)}\n\n`;
-
-  session.clients.forEach((client) => {
-    try {
-      client.write(data);
-    } catch (err) {
-      console.error("Error writing to SSE client:", err.message);
-    }
-  });
 }
 
-function runCommandStreamed(command, args, env, onProgress, callback) {
-  console.log("Spawning:", command, args.join(" "));
-
-  const proc = spawn(command, args, {
-    env: { ...process.env, ...env },
-    shell: false, // safer & faster — no shell overhead
-    timeout: 3600000,
-  });
-
-  let stderr = "";
-  let bytesProcessed = 0;
-
-  proc.stdout.on("data", (chunk) => {
-    bytesProcessed += chunk.length;
-    onProgress({ bytes: bytesProcessed });
-  });
-
-  proc.stderr.on("data", (chunk) => {
-    const line = chunk.toString();
-    stderr += line;
-    bytesProcessed += chunk.length;
-    onProgress({ bytes: bytesProcessed, message: line.trim() });
-  });
-
-  proc.on("close", (code) => {
-    if (code !== 0) {
-      return callback(
-        new Error(`Process exited ${code}: ${stderr.slice(-500)}`),
+/** Wait for running queries on these databases to finish. */
+async function waitForQuiet(dbs, onWait) {
+  const until = Date.now() + QUIET_WAIT_MS;
+  for (;;) {
+    let busy = [];
+    try {
+      const [rows] = await pool.query(
+        `SELECT ID, DB, TIME, LEFT(INFO, 80) AS info
+           FROM information_schema.PROCESSLIST
+          WHERE ID <> CONNECTION_ID()
+            AND COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Killed')
+            AND USER <> 'event_scheduler'
+            AND DB IN (?)`,
+        [dbs],
+      );
+      busy = rows;
+    } catch (e) {
+      console.warn("Could not read the process list:", e.message);
+      return;
+    }
+    if (!busy.length) return;
+    if (Date.now() > until) {
+      throw new Error(
+        `${busy.length} database task(s) are still running (for example a payroll calculation). ` +
+          "Nothing was restored. Try again when they have finished.",
       );
     }
-    callback(null);
-  });
-
-  proc.on("error", (err) => callback(err));
-
-  return proc;
-}
-
-async function createBackupBeforeRestore(database, config) {
-  return new Promise((resolve) => {
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const backupDir = path.join(process.cwd(), "backups", "pre-restore");
-    if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
-
-    const backupFile = path.join(
-      backupDir,
-      `${database}_pre-restore_${timestamp}.sql`,
-    );
-    const outStream = fs.createWriteStream(backupFile);
-
-    const proc = spawn(
-      "mysqldump",
-      [
-        "--skip-lock-tables",
-        `-h${config.host}`,
-        `-P${config.port}`,
-        `-u${config.user}`,
-        `-p${config.password}`,
-        database,
-      ],
-      { shell: false },
-    );
-
-    proc.stdout.pipe(outStream);
-
-    proc.on("close", (code) => {
-      if (code !== 0) console.warn("Pre-restore backup exited with code", code);
-      else console.log("Pre-restore backup created:", backupFile);
-      resolve(backupFile);
-    });
-
-    proc.on("error", (err) => {
-      console.warn("Pre-restore backup failed:", err.message);
-      resolve(null);
-    });
-  });
-}
-
-// SSE Progress endpoint
-router.get("/progress/:sessionId", async (req, res) => {
-  const sessionId = req.params.sessionId;
-  const token = req.query.token;
-
-  if (!token) {
-    return res.status(401).json({ error: "No token provided" });
+    onWait(busy.length);
+    await new Promise((r) => setTimeout(r, 2000));
   }
+}
 
+// ----------------------------------------------------------------------------
+// Progress stream (token in the query string: EventSource cannot send headers)
+// ----------------------------------------------------------------------------
+router.get("/progress/:sessionId", (req, res) => {
   let decoded;
-
   try {
-    const jwt = require("jsonwebtoken");
-    decoded = jwt.verify(token, process.env.JWT_SECRET);
-  } catch (err) {
-    return res.status(403).json({ error: "Invalid token" });
+    decoded = jwt.verify(String(req.query.token || ""), process.env.JWT_SECRET);
+  } catch {
+    return res.status(401).json({ error: "Please log in" });
   }
+  const s = sessions.get(req.params.sessionId);
+  if (!s) return res.status(404).json({ error: "Unknown restore" });
+  if (String(s.userId) !== String(decoded.user_id)) return res.status(403).json({ error: "Not your restore" });
 
-  // ── Set DB context with sessionId, same as verifyToken does ──
-  // Without this, the manual jwt.verify above leaves pool on "default"
-  // session slot, contaminating concurrent requests from the same user
-  if (decoded?.current_class){
-    try {
-      const userSessionId = decoded.user_id.toString();
-      pool.useDatabase(decoded.current_class, userSessionId);
-      console.log(
-        `🔄 SSE DB set to: ${decoded.current_class} for user: ${decoded.user_id}`,
-      );
-    } catch (dbErr) {
-      console.error("❌ SSE DB context error:", dbErr);
-    }
-  }
-
-  // Completely detach session from SSE — no-op all session methods
-  // so the SSE connection never touches or corrupts session state
   if (req.session) {
-    req.session.save = (cb) => cb && cb();
-    req.session.touch = (cb) => cb && cb();
-    req.session.reload = (cb) => cb && cb();
-    req.session.destroy = (cb) => cb && cb(); // don't actually destroy
+    for (const m of ["save", "touch", "reload", "destroy"]) req.session[m] = (cb) => cb && cb();
   }
-
-  // Prevent session cookie from being set/renewed on SSE response
   res.removeHeader("Set-Cookie");
-
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
+  res.write(`data: ${JSON.stringify(s.progress)}\n\n`);
+  s.clients.push(res);
 
-  // =Prevent SSE from touching/renewing the session cookie
-  // express-session was re-saving on every SSE keepalive, resetting
-  // session state and eventually triggering re-auth checks on other tabs
-  req.session.save = (cb) => cb && cb(); // no-op save for SSE requests
-
-  if (!activeSessions.has(sessionId)) {
-    activeSessions.set(sessionId, {
-      clients: [],
-      progress: { stage: "waiting", percent: 0, message: "Waiting..." },
-    });
-  }
-
-  const session = activeSessions.get(sessionId);
-  res.write(`data: ${JSON.stringify(session.progress)}\n\n`);
-  session.clients.push(res);
-
-  // Keepalive comment ping every 20s to prevent proxy/nginx
-  // from killing the connection and triggering a reconnect flood
   const keepalive = setInterval(() => {
     try {
       res.write(": ping\n\n");
-    } catch (e) {
+    } catch {
       clearInterval(keepalive);
     }
   }, 20000);
-
   req.on("close", () => {
     clearInterval(keepalive);
-    const index = session.clients.indexOf(res);
-    if (index !== -1) {
-      session.clients.splice(index, 1);
-    }
+    const i = s.clients.indexOf(res);
+    if (i !== -1) s.clients.splice(i, 1);
   });
 });
 
-// Connection status
-router.get("/status", verifyToken, async (req, res) => {
+// ----------------------------------------------------------------------------
+// Page info
+// ----------------------------------------------------------------------------
+router.get("/status", ...canRestore, async (req, res) => {
   let connection;
   try {
     const config = await dbConfig.getConfig();
@@ -317,439 +379,350 @@ router.get("/status", verifyToken, async (req, res) => {
       password: config.password,
     });
     await connection.ping();
-    res.json({ status: "connected", engine: config.type || "mysql" });
+    res.json({ status: "connected", engine: "mysql", operation: maintenance.publicStatus() });
   } catch (err) {
-    console.error("DB connection failed:", err.message);
     res.json({ status: "disconnected", error: err.message });
   } finally {
-    if (connection) {
-      try {
-        await connection.end();
-      } catch (closeErr) {
-        console.error("Error closing connection:", closeErr.message);
-      }
-    }
+    if (connection) await connection.end().catch(() => {});
   }
 });
 
-// Get database name
-router.get("/database", verifyToken, async (req, res) => {
-  const dbToClassMap = await getDbToClassMap();
-
-  res.json({
-    database: req.current_class,
-    class_name: dbToClassMap[req.current_class] || "Unknown",
-    primary_class: req.primary_class,
-    user_info: {
-      user_id: req.user_id,
-      full_name: req.user_fullname,
-      role: req.user_role,
-    },
-  });
-});
-
-// RESTORE endpoint
-router.post("/restore", verifyToken, async (req, res) => {
-  upload.single("file")(req, res, async (uploadErr) => {
-    // ── Capture sessionId immediately while still in ALS context ──
-    const userSessionId = req.user_id.toString();
-
-    if (uploadErr) {
-      return res.status(400).json({ success: false, error: uploadErr.message });
-    }
-
-    const { mode = "overwrite", engine = "mysql" } = req.body;
-    const database = req.current_class;
-    const file = req.file;
-
-    if (!file || !database) {
-      return res
-        .status(400)
-        .json({ success: false, error: "Missing file or database" });
-    }
-
-    const restoreFile = file.path;
-    const originalFilename = file.originalname;
-    const fileSize = fs.statSync(restoreFile).size;
-
-    const sessionId = `restore_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    activeSessions.set(sessionId, {
-      clients: [],
-      progress: { stage: "uploading", percent: 5, message: "File uploaded..." },
+router.get("/database", ...canRestore, async (req, res) => {
+  try {
+    const names = await classNames();
+    const master = pool.getMasterDb();
+    res.json({
+      database: req.current_class,
+      class_name: names[req.current_class] || req.current_class,
+      master,
+      master_class_name: names[master] || master,
+      is_master_class: req.current_class === master,
+      super_admin: isSuperAdmin(req),
+      master_confirm_text: MASTER_CONFIRM,
+      primary_class: req.primary_class,
+      user_info: { user_id: req.user_id, full_name: req.user_fullname, role: req.user_role },
     });
+  } catch (err) {
+    fail(res, 500, "Could not read the payroll class.");
+  }
+});
 
-    res.json({ success: true, sessionId });
+/** Backups of this class already on the server (to restore without uploading). */
+router.get("/server-backups", ...canRestore, async (req, res) => {
+  try {
+    const names = await classNames();
+    res.json({ backups: listBackups(req.current_class, names[req.current_class] || req.current_class) });
+  } catch (err) {
+    fail(res, 500, "Could not list backups.");
+  }
+});
 
-    // ── Real progress from bytes ───────────────────────────────────────────
-    let lastPercent = 40;
-    function onStreamProgress({ bytes, message }) {
-      if (message) console.log("[restore stream]", message);
-      if (fileSize > 0) {
-        const rawPercent = Math.min(
-          95,
-          40 + Math.round((bytes / fileSize) * 55),
-        );
-        if (rawPercent > lastPercent) {
-          lastPercent = rawPercent;
-          broadcastProgress(sessionId, {
-            stage: "restoring",
-            percent: lastPercent,
-            message: `Restoring... ${lastPercent}%`,
-          });
-        }
-      }
+// ----------------------------------------------------------------------------
+// Step 1: analyse
+// ----------------------------------------------------------------------------
+router.post("/analyze", ...canRestore, (req, res) => {
+  // Bound so the request's database context (AsyncLocalStorage) survives
+  // multer's stream callbacks.
+  upload.single("file")(req, res, AsyncResource.bind(async (uploadErr) => {
+    if (uploadErr) {
+      const msg =
+        uploadErr instanceof multer.MulterError && uploadErr.code === "LIMIT_FILE_SIZE"
+          ? "File too large. Max 10GB."
+          : uploadErr.message;
+      return fail(res, 400, msg);
     }
-
-    // ── Declare preRestoreBackup here so finalizeRestore can always see it ─
-    let preRestoreBackup = null;
-
-    // ── Shared finalize ───────────────────────────────────────────────────
-    async function finalizeRestore(err) {
-      // ── Re-stamp tokens that existed before restore ──────────
-      if (!err && savedTokens.length > 0) {
-        try {
-          // Force ALS context for the re-stamp by wrapping in sessionContext.run
-          await new Promise((resolve, reject) => {
-            sessionContext.run(userSessionId, async () => {
-              try {
-                pool.useDatabase(database, userSessionId);
-                for (const row of savedTokens) {
-                  await pool.query(
-                    "UPDATE users SET token = ? = ? WHERE user_id = ?",
-                    [row.token, row.refresh_token, row.user_id]
-                  );
-                }
-                console.log(`✅ Re-stamped tokens for ${savedTokens.length} users after restore`);
-                resolve();
-              } catch (e) {
-                reject(e);
-              }
-            });
-          });
-        } catch (stampErr) {
-          console.error("❌ Failed to re-stamp tokens after restore:", stampErr);
-        }
-      }
-
-      await new Promise((resolve, reject) => {
-      sessionContext.run(userSessionId, async () => {
-        try {
-          await addToHistory({
-            filename: originalFilename,
-            storedFilename: path.basename(restoreFile),
-            database,
-            engine,
-            mode,
-            status: err ? "Failed" : "Success",
-            error: err ? err.message : null,
-            preRestoreBackup: preRestoreBackup
-              ? path.basename(preRestoreBackup)
-              : null,
-            userId: req.user_id,
-            userName: req.user_fullname,
-          }, userSessionId);resolve();
-        } catch (e) {
-            reject(e);
-          }
-        });
-      });
-
-      setTimeout(() => {
-        try {
-          if (fs.existsSync(restoreFile)) fs.unlinkSync(restoreFile);
-        } catch (e) {
-          console.warn("Cleanup error:", e.message);
-        }
-      }, 5000);
-
-      const progressPayload = err
-        ? {
-            stage: "failed",
-            percent: 100,
-            message: "Restore failed: " + err.message,
-          }
-        : {
-            stage: "complete",
-            percent: 100,
-            message: "Restore completed successfully!",
-          };
-
-      broadcastProgress(sessionId, progressPayload);
-
-      // Close all SSE clients and delete session after restore ends
-      // Leaving SSE connections open causes session interference / logout
-      setTimeout(() => {
-        const session = activeSessions.get(sessionId);
-        if (session) {
-          session.clients.forEach((client) => {
-            try {
-              client.end();
-            } catch (e) {
-              /* ignore */
-            }
-          });
-          activeSessions.delete(sessionId);
-          console.log(`[SSE] Session ${sessionId} cleaned up`);
-        }
-      }, 3000); // 3s delay so client receives the final message before connection closes
-    }
-
-    // ── Helper: pipe a readStream into a mysql proc with progress ─────────
-    function pipeMysql(mysqlArgs, inputStream, trackBytes = false) {
-      return new Promise((resolve, reject) => {
-        const mysqlProc = spawn("mysql", mysqlArgs, { shell: false });
-
-        if (trackBytes) {
-          let bytesRead = 0;
-          inputStream.on("data", (chunk) => {
-            bytesRead += chunk.length;
-            onStreamProgress({ bytes: bytesRead });
-          });
-        }
-
-        inputStream.pipe(mysqlProc.stdin);
-
-        let stderr = "";
-        mysqlProc.stderr.on("data", (d) => {
-          stderr += d;
-          onStreamProgress({ bytes: 0, message: d.toString().trim() });
-        });
-        mysqlProc.on("close", (code) =>
-          code === 0
-            ? resolve()
-            : reject(new Error(`mysql exited ${code}: ${stderr.slice(-300)}`)),
-        );
-        mysqlProc.on("error", reject);
-        inputStream.on("error", reject);
-      });
-    }
-
-    // Before the restore begins, save current tokens
-    let savedTokens = [];
-
+    const target = req.current_class;
+    let filePath;
+    let temp = false;
+    let label;
     try {
-      broadcastProgress(sessionId, {
-        stage: "preparing",
-        percent: 10,
-        message: "Preparing restore...",
+      const names = await classNames();
+      if (req.file) {
+        filePath = req.file.path;
+        temp = true;
+        label = req.file.originalname;
+      } else if (req.body && req.body.backupFile) {
+        filePath = resolveBackupFile(req.body.backupFile, target, names[target] || target);
+        if (!filePath) return fail(res, 404, "That backup file was not found for this class.");
+        label = req.body.backupFile;
+      } else {
+        return fail(res, 400, "Choose a backup file.");
+      }
+
+      const analysis = await analyzeDump(filePath);
+      const { manifest, problems } = await buildManifest(analysis, {
+        target,
+        master: pool.getMasterDb(),
+        names,
+        label,
       });
 
-      const config = await dbConfig.getConfig();
+      if (problems.length) {
+        if (temp) fs.rm(filePath, { force: true }, () => {});
+        return res.status(422).json({ success: false, error: problems[0], problems, manifest });
+      }
 
-      // ── Wrap everything in the correct ALS context ──
-      await new Promise((resolve, reject) => {
-        sessionContext.run(userSessionId, async () => {
-          try {
-            // ── Save current tokens before restore overwrites them ──
-            pool.useDatabase(database, req.user_id.toString());
-            const [tokenRows] = await pool.query("SELECT user_id, token FROM users");
-            savedTokens = tokenRows;
-
-            const os = require("os");
-            const isWindows = os.platform().startsWith("win");
-            const { Transform } = require("stream");
-            const zlib = require("zlib");
-
-            if (mode === "overwrite" && req.body.skipPreBackup !== "true") {
-              broadcastProgress(sessionId, {
-                stage: "backup",
-                percent: 15,
-                message: "Creating pre-restore backup...",
-              });
-              preRestoreBackup = await createBackupBeforeRestore(database, config);
-            }
-
-            broadcastProgress(sessionId, {
-              stage: "preparing",
-              percent: 20,
-              message: "Building restore command...",
-            });
-
-            switch (engine.toLowerCase()) {
-              case "mysql": {
-                const mysqlArgs = [
-                  `-h${config.host}`,
-                  `-P${config.port}`,
-                  `-u${config.user}`,
-                  `-p${config.password}`,
-                  ...(mode === "merge" ? ["--force"] : []),
-                  database,
-                ];
-
-                // .gz — decompress then pipe
-                if (originalFilename.endsWith(".gz")) {
-                  broadcastProgress(sessionId, {
-                    stage: "decompressing",
-                    percent: 30,
-                    message: "Decompressing...",
-                  });
-                  const readStream = fs.createReadStream(restoreFile);
-                  const gunzip = zlib.createGunzip();
-                  readStream.on("data", (chunk) =>
-                    onStreamProgress({ bytes: chunk.length }),
-                  );
-                  await pipeMysql(mysqlArgs, readStream.pipe(gunzip), false);
-                } else if (isWindows) {
-                  // Windows — pipe file directly, no sed needed
-                  broadcastProgress(sessionId, {
-                    stage: "restoring",
-                    percent: 40,
-                    message: "Importing data...",
-                  });
-                  const readStream = fs.createReadStream(restoreFile);
-                  await pipeMysql(mysqlArgs, readStream, true);
-                } else {
-                  // Linux — strip DEFINER via Transform stream
-                  broadcastProgress(sessionId, {
-                    stage: "restoring",
-                    percent: 40,
-                    message: "Importing data...",
-                  });
-                  const stripDefiner = new Transform({
-                    transform(chunk, _enc, cb) {
-                      cb(
-                        null,
-                        chunk
-                          .toString()
-                          .replace(/DEFINER\s*=\s*`[^`]*`@`[^`]*`/g, ""),
-                      );
-                    },
-                  });
-                  const readStream = fs.createReadStream(restoreFile);
-                  readStream.on("data", (chunk) =>
-                    onStreamProgress({ bytes: chunk.length }),
-                  );
-                  await pipeMysql(mysqlArgs, readStream.pipe(stripDefiner), false);
-                }
-
-                await finalizeRestore(null);
-                break;
-              }
-
-              case "postgres": {
-                broadcastProgress(sessionId, {
-                  stage: "restoring",
-                  percent: 40,
-                  message: "Importing data...",
-                });
-                await new Promise((resolve, reject) => {
-                  runCommandStreamed(
-                    "psql",
-                    [
-                      `-h${config.host}`,
-                      `-p${config.port}`,
-                      `-U${config.user}`,
-                      `-d${database}`,
-                      "-f",
-                      restoreFile,
-                      ...(mode === "merge" ? ["--on-conflict-do-nothing"] : []),
-                    ],
-                    { PGPASSWORD: config.password },
-                    onStreamProgress,
-                    (err) => (err ? reject(err) : resolve()),
-                  );
-                });
-                await finalizeRestore(null);
-                break;
-              }
-
-              case "mongo": {
-                broadcastProgress(sessionId, {
-                  stage: "restoring",
-                  percent: 40,
-                  message: "Importing data...",
-                });
-                await new Promise((resolve, reject) => {
-                  runCommandStreamed(
-                    "mongorestore",
-                    [
-                      `--host=${config.host}:${config.port}`,
-                      `--db=${database}`,
-                      ...(mode === "overwrite" ? ["--drop"] : []),
-                      restoreFile,
-                    ],
-                    {},
-                    onStreamProgress,
-                    (err) => (err ? reject(err) : resolve()),
-                  );
-                });
-                await finalizeRestore(null);
-                break;
-              }
-
-              default:
-                broadcastProgress(sessionId, {
-                  stage: "failed",
-                  percent: 100,
-                  message: `Unsupported engine: ${engine}`,
-                });
-                return;
-              } resolve();
-            } catch (e) {
-            reject(e);
-          }
-        });
+      // One analysed file per user at a time.
+      for (const [id, p] of pending) if (String(p.userId) === String(req.user_id)) dropPending(id);
+      const uploadId = crypto.randomUUID();
+      pending.set(uploadId, {
+        userId: req.user_id,
+        classDb: target,
+        path: filePath,
+        temp,
+        label,
+        manifest,
+        singleDb: analysis.multiDb ? null : manifest.databases[0] && manifest.databases[0].name,
+        at: Date.now(),
       });
-    } catch (error) {
-      console.error("Restore error:", error);
-      await finalizeRestore(error);
+      res.json({ success: true, uploadId, manifest, superAdmin: isSuperAdmin(req), masterConfirmText: MASTER_CONFIRM });
+    } catch (err) {
+      if (temp && filePath) fs.rm(filePath, { force: true }, () => {});
+      console.error("Analyse failed:", err);
+      fail(res, 400, err.message || "The file could not be read.");
     }
-  });
+  }));
 });
 
-// Get history
-router.get("/history", verifyToken, async (req, res) => {
-  const database = req.current_class;
-  const dbToClassMap = await getDbToClassMap();
+router.delete("/analyze/:uploadId", ...canRestore, (req, res) => {
+  const p = pending.get(req.params.uploadId);
+  if (p && String(p.userId) === String(req.user_id)) dropPending(req.params.uploadId);
+  res.json({ success: true });
+});
 
+// ----------------------------------------------------------------------------
+// Step 2: restore
+//   { uploadId, items: { <db>: [itemKey, ...] }, mode, confirm, confirmText }
+// ----------------------------------------------------------------------------
+router.post("/restore", ...canRestore, async (req, res) => {
+  const { uploadId, items, mode = "replace", confirm, confirmText, engine } = req.body || {};
+  if (engine && String(engine).toLowerCase() !== "mysql") return fail(res, 400, "Only MySQL backups can be restored.");
+  if (mode !== "replace" && mode !== "merge") return fail(res, 400, "Unknown restore mode.");
+
+  const p = pending.get(uploadId);
+  if (!p || String(p.userId) !== String(req.user_id)) {
+    return fail(res, 404, "Check the backup file again (it expired or was not found).");
+  }
+  if (p.classDb !== req.current_class) return fail(res, 400, "You changed payroll class. Check the file again.");
+
+  // Validate the selection against what the file holds.
+  const selection = new Map();
+  const chosen = [];
+  for (const db of p.manifest.databases) {
+    const keys = Array.isArray(items && items[db.name]) ? items[db.name] : [];
+    const byKey = new Map(db.items.map((i) => [i.key, i]));
+    const set = new Set();
+    for (const k of keys) {
+      const it = byKey.get(k);
+      if (!it) return fail(res, 400, `The file has no "${k}" in ${db.className}.`);
+      if (mode === "merge" && it.kind !== "table") continue; // merge keeps views/procedures as they are
+      set.add(k);
+      chosen.push({ db: db.name, ...it });
+    }
+    if (set.size) selection.set(db.name, set);
+  }
+  if (!chosen.length) return fail(res, 400, "Tick at least one table to restore.");
+
+  const master = p.manifest.master;
+  const masterRestore = chosen.some((c) => c.affectsAllClasses);
+  if (masterRestore) {
+    if (!isSuperAdmin(req)) {
+      return fail(res, 403, "Restoring master data changes every payroll class. Only a super admin can do this.");
+    }
+    if (String(confirmText || "").trim() !== MASTER_CONFIRM) {
+      return fail(res, 400, `Type ${MASTER_CONFIRM} to confirm a master restore.`);
+    }
+  } else if (confirm !== true) {
+    return fail(res, 400, "Confirm the restore first.");
+  }
+
+  const target = p.classDb;
+  const names = await classNames().catch(() => ({}));
+  const className = names[target] || target;
+  const touchesMaster = chosen.some((c) => c.db === master);
+  const affected = masterRestore ? await classDbs() : [target];
+
+  // Close the affected classes to users. Refused if anything else is running.
+  let op;
+  try {
+    op = maintenance.acquire({
+      kind: "restore",
+      label: masterRestore ? "Master restore" : `Restore of ${className}`,
+      databases: [target],
+      allClasses: masterRestore,
+      blockUsers: true,
+      by: userOf(req),
+    });
+  } catch (err) {
+    return fail(res, err.status || 409, err.message);
+  }
+
+  pending.delete(uploadId); // this file now belongs to the restore
+  const sessionId = `restore_${crypto.randomUUID()}`;
+  sessions.set(sessionId, {
+    userId: req.user_id,
+    clients: [],
+    progress: { stage: "starting", percent: 2, message: "Starting restore..." },
+  });
+  res.json({ success: true, sessionId, masterRestore });
+
+  const user = userOf(req);
+  const summary = {
+    filename: p.label,
+    database: target,
+    class_name: className,
+    mode,
+    masterRestore,
+    items: chosen.map((c) => `${c.db === target ? "" : c.className + ": "}${c.name}`),
+    userId: user.id,
+    userName: user.name,
+  };
+  let safety = null;
+
+  (async () => {
+    const say = (stage, percent, message) => broadcast(sessionId, { stage, percent, message });
+    try {
+      say("waiting", 5, "Waiting for running database work to finish...");
+      await waitForQuiet(affected, (n) =>
+        say("waiting", 5, `Waiting for ${n} running database task(s) to finish...`),
+      );
+
+      say("backup", 10, "Taking a safety backup of the current data...");
+      try {
+        safety = await createBackup({
+          classDb: target,
+          className,
+          includeMaster: touchesMaster,
+          compression: true,
+          purpose: "pre-restore",
+          user,
+        });
+      } catch (e) {
+        throw new Error("The safety backup failed, so nothing was restored. " + e.message);
+      }
+
+      // Session tokens live in the users table: keep people logged in.
+      let savedTokens = [];
+      const usersRestored = touchesMaster && selection.get(master) && selection.get(master).has("table:users");
+      if (usersRestored) {
+        try {
+          const [rows] = await pool.query(
+            `SELECT user_id, token FROM \`${master}\`.users WHERE token IS NOT NULL`,
+          );
+          savedTokens = rows;
+        } catch (e) {
+          if (e.code !== "ER_BAD_FIELD_ERROR") throw e; // no token column: nothing to keep
+        }
+      }
+
+      say("restoring", 30, "Restoring...");
+      const fileBytes = fs.statSync(p.path).size || 1;
+      let read = 0;
+      let lastPct = 30;
+      await withCredentials(
+        (cred) =>
+          new Promise((resolve, reject) => {
+            let settled = false;
+            const done = (e) => {
+              if (settled) return;
+              settled = true;
+              e ? reject(e) : resolve();
+            };
+            const proc = spawnTool("mysql", cred, ["--binary-mode", target]);
+            const errText = tailCollector(proc.stderr);
+            proc.stdin.on("error", () => {}); // mysql stopped early: reported by exit code
+            proc.on("error", (e) =>
+              done(
+                new Error(
+                  e.code === "ENOENT"
+                    ? "The mysql client was not found. Install the MySQL client tools or set MYSQL_BIN_DIR."
+                    : "Could not start mysql: " + e.message,
+                ),
+              ),
+            );
+            proc.on("close", (code) =>
+              code === 0 ? done() : done(new Error(errText() || `mysql stopped (exit ${code}).`)),
+            );
+            const { stream } = openDump(p.path, (n) => {
+              read += n;
+              const pct = Math.min(95, 30 + Math.round((read / fileBytes) * 65));
+              if (pct > lastPct) {
+                lastPct = pct;
+                say("restoring", pct, `Restoring... ${pct}%`);
+              }
+            });
+            pipeline(
+              stream,
+              createRestoreFilter({ selection, defaultDb: p.singleDb, mode }),
+              proc.stdin,
+              (e) => {
+                if (e && e.code !== "EPIPE") done(new Error("Reading the backup failed: " + e.message));
+              },
+            );
+          }),
+      );
+
+      for (const row of savedTokens) {
+        await pool
+          .query(`UPDATE \`${master}\`.users SET token = ? WHERE user_id = ?`, [row.token, row.user_id])
+          .catch(() => {});
+      }
+      if (touchesMaster) clearCache();
+
+      addHistory({ ...summary, status: "Success", error: null, preRestoreBackup: safety.filename });
+      say("complete", 100, "Restore completed successfully.");
+    } catch (err) {
+      console.error("Restore failed:", err);
+      const hint = safety
+        ? ` The data from just before the restore is in ${safety.filename}; restore it from the server backups to go back.`
+        : "";
+      addHistory({
+        ...summary,
+        status: "Failed",
+        error: err.message,
+        preRestoreBackup: safety ? safety.filename : null,
+      });
+      say("failed", 100, `Restore failed: ${err.message}${hint}`);
+    } finally {
+      maintenance.release(op.id);
+      if (p.temp) setTimeout(() => fs.rm(p.path, { force: true }, () => {}), 2000);
+      closeSession(sessionId);
+    }
+  })();
+});
+
+// ----------------------------------------------------------------------------
+// History
+// ----------------------------------------------------------------------------
+router.get("/history", ...canRestore, async (req, res) => {
+  const names = await classNames().catch(() => ({}));
   res.json({
-    history: await loadHistory(database),
-    database,
-    class_name: dbToClassMap[database] || database,
+    history: loadHistory().filter((h) => h.database === req.current_class),
+    database: req.current_class,
+    class_name: names[req.current_class] || req.current_class,
   });
 });
 
-// Get stats
-router.get("/stats", verifyToken, async (req, res) => {
-  const history = await loadHistory(req.current_class);
+router.get("/stats", ...canRestore, (req, res) => {
+  const history = loadHistory().filter((h) => h.database === req.current_class);
   res.json({
     successful: history.filter((h) => h.status === "Success").length,
     failed: history.filter((h) => h.status === "Failed").length,
-    lastRestore: history.length > 0 ? history[history.length - 1].date : null,
+    lastRestore: history.length ? history[history.length - 1].date : null,
     database: req.current_class,
   });
 });
 
-// Delete history entry
-router.delete("/restore/:filename", verifyToken, async (req, res) => {
-  try {
-    const filename = decodeURIComponent(req.params.filename);
-    const allHistory = await loadHistory();
-    const entryIndex = allHistory.findIndex(
-      (entry) =>
-        entry.filename === filename && entry.database === req.current_class,
-    );
-
-    if (entryIndex === -1) {
-      return res.status(404).json({ success: false, error: "Entry not found" });
-    }
-
-    allHistory.splice(entryIndex, 1);
-    saveHistory(allHistory);
-    res.json({ success: true, message: "Restore Entry Deleted successfully" });
-  } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
-  }
-});
-
-// Error handler
-router.use((error, req, res, next) => {
-  if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
-    return res
-      .status(400)
-      .json({ success: false, error: "File too large. Max 10GB." });
-  }
-  next(error);
+router.delete("/restore/:id", ...canRestore, (req, res) => {
+  const list = loadHistory();
+  const key = decodeURIComponent(req.params.id);
+  const i = list.findIndex(
+    (h) => h.database === req.current_class && (String(h.id) === key || h.filename === key),
+  );
+  if (i === -1) return fail(res, 404, "Entry not found");
+  list.splice(i, 1);
+  saveHistory(list);
+  res.json({ success: true, message: "Restore entry deleted" });
 });
 
 module.exports = router;

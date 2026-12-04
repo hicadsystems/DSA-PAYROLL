@@ -270,6 +270,8 @@ module.exports = (app) => {
   app.use("/messages", mailSystemRoutes);
   // Every hour at :00
   cron.schedule("0 * * * *", () => {
+    // Skip while the master database is being restored
+    if (require("../lib/maintenance").blocks(pool.getMasterDb())) return;
     Promise.resolve(runInJobContext(cleanupOrphanedAttachments)).catch((err) =>
       console.error("❌ Mail attachment cleanup failed:", err),
     );

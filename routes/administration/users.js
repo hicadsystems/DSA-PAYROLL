@@ -8,6 +8,7 @@ dotenv.config({ path: path.resolve(__dirname, envFile) });
 const jwt = require("jsonwebtoken");
 const JWT_SECRET = process.env.JWT_SECRET;
 const verifyToken = require("../../middware/authentication");
+const maintenance = require("../../lib/maintenance");
 
 // GET /api/users/employee/:id for fullname autofill on user creation (payroll only)
 router.get("/employee/:id", verifyToken, async (req, res) => {
@@ -45,6 +46,11 @@ router.post("/login", async (req, res) => {
     trustedPreLogin = true;
   }
   const pwMatches = (u) => trustedPreLogin || u.password === password;
+
+  // A restore of this class (or of the master data) is running.
+  if (maintenance.blocks(payroll_class)) {
+    return res.status(503).json({ maintenance: true, error: maintenance.message() });
+  }
   // payroll_class comes from frontend as: 'hicaddata', 'hicaddata1' (db_name)
 
   try {

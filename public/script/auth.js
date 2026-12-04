@@ -250,6 +250,32 @@
     }
 
     // ============================================
+    // MAINTENANCE NOTICE (a backup is being restored)
+    // ============================================
+
+    async showMaintenanceNotice(response) {
+      try {
+        const data = await response.json();
+        if (!data || !data.maintenance) return;
+        let el = document.getElementById("maintenanceNotice");
+        if (!el) {
+          el = document.createElement("div");
+          el.id = "maintenanceNotice";
+          el.setAttribute("role", "status");
+          el.style.cssText =
+            "position:fixed;top:0;left:0;right:0;z-index:10000;background:#b45309;color:#fff;" +
+            "padding:10px 16px;text-align:center;font-weight:600;font-size:14px;";
+          document.body.appendChild(el);
+        }
+        el.textContent = data.message || data.error;
+        clearTimeout(this._maintenanceTimer);
+        this._maintenanceTimer = setTimeout(() => el.remove(), 15000);
+      } catch {
+        /* not JSON: ignore */
+      }
+    }
+
+    // ============================================
     // AUTHENTICATED REQUESTS
     // ============================================
 
@@ -270,6 +296,9 @@
       let response = await fetch(url, options);
 
       console.log(response.status, response.statusText, "rseponse", url);
+
+      // A restore is running: say so instead of failing silently.
+      if (response.status === 503) this.showMaintenanceNotice(response.clone());
 
       //   If token expired, try refresh
       if (response.status === 401) {

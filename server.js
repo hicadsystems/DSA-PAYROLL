@@ -138,6 +138,8 @@ function getSSLOptions() {
 // ── Start server ───────────────────────────────────────────
 async function startServer() {
   await seamlessWrapper.initialize();
+  // While a restore runs, keep people out of the databases it rewrites
+  require("./middware/maintenanceGate").mount(app);
   // Long PDF/Excel exports → background jobs (keeps them alive behind Cloudflare)
   require("./middware/asyncExport").mount(app);
   require("./routes")(app);
