@@ -274,7 +274,7 @@
           <th style="width: 12%" class="text-right">Avg Net Pay</th>
           <th style="width: 8%" class="text-right">Min</th>
           {{#if hasContributions}}
-          <th style="width: 12%" class="text-right">This Month</th>
+          <th style="width: 12%" class="text-right">Amount Paid</th>
           <th style="width: 12%" class="text-right">Paid To Date</th>
           {{/if}}
         </tr>
@@ -333,7 +333,7 @@
       <table>
         <thead>
           <tr class="pfa-header">
-            <td colspan="{{#if ../hasContributions}}12{{else}}10{{/if}}">
+            <td colspan="{{#if ../hasContributions}}10{{else}}8{{/if}}">
               <strong
                 >PFA: {{this.key}} ({{this.values.length}} Personnel)</strong
               >
@@ -346,13 +346,11 @@
             <th style="width: 9%">Date Of 1st Appt.</th>
             <th>RSA(Pension) Code</th>
             <th>Grade Type</th>
-            <th style="width: 5%">Grd Lvl</th>
-            <th style="width: 6%">State</th>
             <th style="width: 3%">Sex</th>
             <th style="width: 8%">PFA Code</th>
             {{#if ../hasContributions}}
-            <th style="width: 9%" class="text-right">This Month</th>
-            <th style="width: 9%" class="text-right">Paid To Date</th>
+            <th style="width: 10%" class="text-right">Amount Paid</th>
+            <th style="width: 10%" class="text-right">Paid To Date</th>
             {{/if}}
           </tr>
         </thead>
@@ -369,10 +367,6 @@
             <td class="text-center" style="white-space: nowrap">
               {{this.grade_type}}
             </td>
-            <td class="text-center">
-              {{this.grade_level}}
-            </td>
-            <td class="text-center">{{this.state}}</td>
             <td class="text-center">{{this.Sex}}</td>
             <td class="text-center">{{this.pfa_code}}</td>
             {{#if ../../hasContributions}}
@@ -386,7 +380,7 @@
           </tr>
           {{/each}} {{#if ../hasContributions}}
           <tr class="subtotal-row">
-            <td colspan="10"><strong>Sub-Total — {{this.key}}</strong></td>
+            <td colspan="8"><strong>Sub-Total — {{this.key}}</strong></td>
             <td class="currency">
               <strong
                 >₦{{formatCurrency (sum this.values
@@ -419,7 +413,7 @@
       </div>
       {{/if}} {{#if hasContributions}}
       <div class="summary-item highlight">
-        <div class="label">Total This Month</div>
+        <div class="label">Total Amount Paid</div>
         <div class="value">
           ₦{{formatCurrency summary.totalContributionThisMonth}}
         </div>

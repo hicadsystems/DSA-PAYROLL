@@ -216,7 +216,7 @@ class NSITFReportController extends BaseReportController {
         if (hasContributions) {
           columns.push(
             {
-              header: "Contribution This Month",
+              header: "Amount Paid",
               key: "total_contribution_this_month",
               width: 24,
               align: "right",
@@ -289,7 +289,6 @@ class NSITFReportController extends BaseReportController {
           { header: "Date Employed", key: "date_employed", width: 15 },
           { header: "NSITF Code", key: "nsitf_code", width: 15 },
           { header: "Grade Type", key: "grade_type", width: 12 },
-          { header: "Grade Level", key: "grade_level", width: 12 },
           {
             header: "Years in Level",
             key: "years_in_level",
@@ -307,7 +306,7 @@ class NSITFReportController extends BaseReportController {
         if (hasContributions) {
           columns.push(
             {
-              header: "This Month",
+              header: "Amount Paid",
               key: "contribution_this_month",
               width: 18,
               align: "right",
@@ -445,7 +444,6 @@ class NSITFReportController extends BaseReportController {
               emp.date_employed,
               emp.nsitf_code,
               emp.grade_type,
-              emp.grade_level,
               emp.years_in_level,
               parseFloat(emp.net_pay || 0),
             ];
@@ -481,7 +479,9 @@ class NSITFReportController extends BaseReportController {
 
           // Hide Net Pay column AFTER data is written — setting hidden before
           // writing causes ExcelJS to corrupt cell values in that column
-          worksheet.getColumn(10).hidden = true;
+          worksheet.getColumn(
+            columns.findIndex((c) => c.key === "net_pay") + 1,
+          ).hidden = true;
         }
 
         res.setHeader(
