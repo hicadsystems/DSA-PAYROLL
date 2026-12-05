@@ -35,6 +35,15 @@ const verifyToken = require("../../middware/authentication");
 const MAX_ROWS = 5000;
 const MAX_FILE_MB = 5;
 const TEMPLATE_ROWS = 1000;
+const HEADER_ROW = 4; // banner on rows 1-2, as in the Payments/Deductions template
+
+// Banner text and colours of this organisation's Excel templates.
+const BRAND = {
+  title: "DEFENCE SPACE ADMINISTRATION",
+  subtitle: "OBASANJO SPACE CENTRE, ABUJA",
+  dark: "FF1F4E78",
+  header: "FF2E5C8A",
+};
 
 // A variation's amtad is a word; a regular payment's amtad is a number or empty
 // (the same test the variation list uses).
@@ -111,81 +120,154 @@ router.get(
     const types = await elementTypes();
     const cls = await currentClass(req);
 
+    // Same look as the Payments/Deductions batch template (paydedUpload.js).
     const wb = new ExcelJS.Workbook();
     wb.creator = "Payroll";
-    const ws = wb.addWorksheet("Variations", { views: [{ state: "frozen", ySplit: 1 }] });
-    ws.columns = [
-      { header: "Service No", key: "svc", width: 16, style: { numFmt: "@" } },
-      { header: "Payment Type", key: "type", width: 16 },
-      { header: "Action", key: "action", width: 12 },
-      { header: "Amount", key: "amount", width: 16, style: { numFmt: "#,##0.00" } },
-    ];
-    const head = ws.getRow(1);
-    head.font = { bold: true, color: { argb: "FFFFFFFF" } };
-    head.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E3A8A" } };
+    const thin = (argb) => ({ style: "thin", color: { argb } });
+    const grid = { top: thin("FFD3D3D3"), left: thin("FFD3D3D3"), bottom: thin("FFD3D3D3"), right: thin("FFD3D3D3") };
+    const solid = (argb) => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
 
-    const last = Math.max(types.length + 1, 2);
-    const lists = [
-      [`B2:B${TEMPLATE_ROWS + 1}`, `'Payment Types'!$A$2:$A$${last}`, "Payment Type", "Pick a code from the Payment Types sheet."],
-      [`C2:C${TEMPLATE_ROWS + 1}`, '"Add,Deduct"', "Action", "Add or Deduct."],
-    ];
-    for (const [range, formula, title, prompt] of lists) {
-      const rule = {
-        type: "list",
-        allowBlank: true,
-        formulae: [formula],
-        showErrorMessage: true,
-        errorTitle: title,
-        error: prompt,
-      };
-      if (ws.dataValidations && typeof ws.dataValidations.add === "function") {
-        ws.dataValidations.add(range, rule);
-      } else {
-        const [from, to] = range.split(":").map((c) => parseInt(c.slice(1), 10));
-        const col = range[0];
-        for (let r = from; r <= to; r++) ws.getCell(`${col}${r}`).dataValidation = rule;
+    // Rows 1-2 banner, row 3 spacer, row 4 column headings.
+    function banner(ws, lastCol, heading) {
+      ws.mergeCells(`A1:${lastCol}1`);
+      const h1 = ws.getCell("A1");
+      h1.value = BRAND.title;
+      h1.font = { name: "Arial", size: 13, bold: true, color: { argb: "FFFFFFFF" } };
+      h1.alignment = { horizontal: "center", vertical: "middle" };
+      h1.fill = solid(BRAND.dark);
+      h1.border = { bottom: thin("FF000000") };
+      ws.getRow(1).height = 22;
+      ws.mergeCells(`A2:${lastCol}2`);
+      const h2 = ws.getCell("A2");
+      h2.value = heading;
+      h2.font = { name: "Arial", size: 11, bold: true, color: { argb: "FF000000" } };
+      h2.alignment = { horizontal: "center", vertical: "middle" };
+      h2.fill = solid("FFD9D9D9");
+      h2.border = { bottom: thin("FF000000") };
+      ws.getRow(2).height = 18;
+      ws.getRow(3).height = 5;
+    }
+    function headings(ws, labels) {
+      const row = ws.getRow(HEADER_ROW);
+      labels.forEach((label, i) => {
+        const cell = row.getCell(i + 1);
+        cell.value = label;
+        cell.font = { name: "Arial", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+        cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+        cell.fill = solid(BRAND.header);
+        cell.border = { top: thin("FF000000"), left: thin("FFFFFFFF"), bottom: thin("FF000000"), right: thin("FFFFFFFF") };
+      });
+      row.height = 19.5;
+    }
+
+    // ── Variations sheet ──
+    const ws = wb.addWorksheet("Variations", { views: [{ state: "frozen", ySplit: HEADER_ROW }] });
+    ws.columns = [{ width: 18 }, { width: 18 }, { width: 15 }, { width: 18 }];
+    banner(ws, "D", BRAND.subtitle);
+    headings(ws, ["Svc. No.", "Payment Type", "Action", "Amount"]);
+    const first = HEADER_ROW + 1;
+    const lastRow = HEADER_ROW + TEMPLATE_ROWS;
+    for (let r = first; r < first + 50; r++) {
+      const row = ws.getRow(r);
+      for (let col = 1; col <= 4; col++) row.getCell(col).border = grid;
+      row.height = 22;
+    }
+    for (let r = first; r <= lastRow; r++) {
+      const row = ws.getRow(r);
+      row.getCell(1).numFmt = "@"; // keep leading zeros in service numbers
+      row.getCell(4).numFmt = "#,##0.00";
+      for (let col = 1; col <= 4; col++) {
+        row.getCell(col).font = { name: "Arial", size: 10 };
+        row.getCell(col).alignment = { horizontal: "center", vertical: "middle" };
       }
     }
-    ws.dataValidations?.add?.(`D2:D${TEMPLATE_ROWS + 1}`, {
-      type: "decimal",
-      operator: "greaterThan",
-      allowBlank: true,
-      formulae: [0],
-      showErrorMessage: true,
-      errorTitle: "Amount",
-      error: "Enter an amount greater than 0.",
+
+    const lastType = Math.max(types.length + HEADER_ROW, HEADER_ROW + 1);
+    const rules = [
+      [`B${first}:B${lastRow}`, { type: "list", formulae: [`'Payment Types'!$A$${first}:$A$${lastType}`], errorTitle: "Invalid Payment Type", error: "Pick a code from the Payment Types sheet." }],
+      [`C${first}:C${lastRow}`, { type: "list", formulae: ['"Add,Deduct"'], errorTitle: "Invalid Action", error: "Please select Add or Deduct." }],
+      [`D${first}:D${lastRow}`, { type: "decimal", operator: "greaterThan", formulae: [0], errorTitle: "Invalid Amount", error: "Enter an amount greater than 0." }],
+    ];
+    for (const [range, rule] of rules) {
+      const full = { allowBlank: true, showErrorMessage: true, ...rule };
+      if (ws.dataValidations && typeof ws.dataValidations.add === "function") {
+        ws.dataValidations.add(range, full);
+      } else {
+        const [from, to] = range.split(":").map((c) => parseInt(c.slice(1), 10));
+        for (let r = from; r <= to; r++) ws.getCell(`${range[0]}${r}`).dataValidation = full;
+      }
+    }
+
+    // ── Payment Types sheet ──
+    const pt = wb.addWorksheet("Payment Types", { views: [{ state: "frozen", ySplit: HEADER_ROW }] });
+    pt.columns = [{ width: 16 }, { width: 50 }];
+    banner(pt, "B", `PAYMENT TYPES${cls.name ? ` - ${cls.name}` : ""}`);
+    headings(pt, ["Code", "Description"]);
+    types.forEach((t, i) => {
+      const row = pt.getRow(first + i);
+      row.getCell(1).value = t.code;
+      row.getCell(2).value = t.desc;
+      for (let col = 1; col <= 2; col++) {
+        row.getCell(col).font = { name: "Arial", size: 10 };
+        row.getCell(col).border = grid;
+      }
+      row.getCell(1).alignment = { horizontal: "center", vertical: "middle" };
     });
 
-    const pt = wb.addWorksheet("Payment Types", { views: [{ state: "frozen", ySplit: 1 }] });
-    pt.columns = [
-      { header: "Code", key: "code", width: 14 },
-      { header: "Description", key: "desc", width: 44 },
-    ];
-    pt.getRow(1).font = { bold: true };
-    types.forEach((t) => pt.addRow(t));
-
+    // ── Instructions sheet ──
     const notes = wb.addWorksheet("Instructions");
-    notes.getColumn(1).width = 110;
+    notes.mergeCells("A1:D1");
+    const ih = notes.getCell("A1");
+    ih.value = "INSTRUCTIONS FOR FILLING THE VARIATION TO PAYMENTS/DEDUCTIONS TEMPLATE";
+    ih.font = { size: 13, bold: true, color: { argb: "FFFFFFFF" } };
+    ih.alignment = { horizontal: "center", vertical: "middle" };
+    ih.fill = solid(BRAND.dark);
+    notes.getRow(1).height = 25;
+    notes.getRow(2).height = 10;
+    notes.columns = [{ width: 22 }, { width: 22 }, { width: 22 }, { width: 40 }];
     [
-      "Variation to Payments/Deductions: batch upload",
-      "",
       `Payroll class: ${cls.name || "(the class you are working in)"}`,
-      "",
-      "Fill in one row per variation on the Variations sheet, starting on row 2. Keep the header row.",
-      "Service No: the employee's service number. The employee must be active in the payroll class you are working in.",
-      "Payment Type: a code from the Payment Types sheet (a description from that sheet is also accepted).",
-      "Action: Add or Deduct.",
-      "Amount: greater than 0. Commas are allowed.",
-      "",
-      "Each employee and payment type may appear only once in the file.",
-      "If the employee already has a variation of that type, its action and amount are replaced.",
-      "If the employee has a regular payment/deduction of that type, the row is refused.",
-      "",
-      "All or nothing: if any row is wrong, nothing is saved and every problem is listed with its row number.",
-      "Correct the file and upload it again. CSV files with the same four column headings are also accepted.",
+      `1. Do not modify the header rows (rows 1-${HEADER_ROW}) of the Variations sheet`,
+      `2. Fill data starting from row ${first}, one variation per row`,
+      "3. Svc. No.: the employee's service number; the employee must be active in this payroll class",
+      "4. Payment Type: a code from the Payment Types sheet (pick it from the drop-down list)",
+      "5. Action: Add or Deduct",
+      "6. Amount: numeric value greater than 0 (e.g., 5000.00)",
+      "7. Each employee and payment type may appear only once in the file",
+      "8. An existing variation for the same employee and payment type is replaced",
+      "9. A regular payment/deduction of the same type cannot be turned into a variation",
+      "10. All or nothing: if any row is wrong, nothing is saved and every problem is listed by row",
     ].forEach((line, i) => {
-      const row = notes.addRow([line]);
-      if (i === 0) row.font = { bold: true, size: 13 };
+      notes.mergeCells(`A${i + 3}:D${i + 3}`);
+      const cell = notes.getCell(`A${i + 3}`);
+      cell.value = line;
+      cell.font = { name: "Arial", size: 11, bold: i === 0 };
+      cell.alignment = { horizontal: "left", vertical: "middle" };
+    });
+    // A worked example here, not on the Variations sheet, so it is never uploaded by mistake.
+    const exTop = 16;
+    notes.mergeCells(`A${exTop}:D${exTop}`);
+    notes.getCell(`A${exTop}`).value = "Example";
+    notes.getCell(`A${exTop}`).font = { name: "Arial", size: 11, bold: true };
+    const exHead = notes.getRow(exTop + 1);
+    ["Svc. No.", "Payment Type", "Action", "Amount"].forEach((label, i) => {
+      const cell = exHead.getCell(i + 1);
+      cell.value = label;
+      cell.font = { name: "Arial", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+      cell.alignment = { horizontal: "center", vertical: "middle" };
+      cell.fill = solid(BRAND.header);
+    });
+    const exCode = types[0]?.code || "PT330";
+    [["NN001", exCode, "Add", 5000], ["NN002", exCode, "Deduct", 2500]].forEach((vals, j) => {
+      const row = notes.getRow(exTop + 2 + j);
+      vals.forEach((v, i) => {
+        const cell = row.getCell(i + 1);
+        cell.value = v;
+        cell.font = { name: "Arial", size: 10 };
+        cell.alignment = { horizontal: "center", vertical: "middle" };
+        cell.border = grid;
+        if (i === 3) cell.numFmt = "#,##0.00";
+      });
     });
 
     const buffer = await wb.xlsx.writeBuffer();
