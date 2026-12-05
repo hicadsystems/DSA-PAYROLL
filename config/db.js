@@ -9,6 +9,7 @@ const { AsyncLocalStorage } = require("async_hooks");
 const MASTER_TABLES = new Set([
   // Employee and Personal Info
   "hr_employees",
+  "py_emplhistory", // change history of hr_employees, all classes (audit trail)
   "spouse",
   "children",
   "nextofkin",
