@@ -344,7 +344,7 @@
             document.getElementById('backupHistory').addEventListener('click', (e) => {
                 const downloadBtn = e.target.closest('.download-btn');
                 const deleteBtn = e.target.closest('.delete-btn');
-                if (downloadBtn) this.downloadBackup(downloadBtn.dataset.filename);
+                if (downloadBtn) this.downloadBackup(downloadBtn.dataset.filename, downloadBtn);
                 if (deleteBtn) this.deleteBackup(deleteBtn.dataset.filename);
             });
             document.getElementById('scheduleList').addEventListener('click', (e) => {
@@ -598,19 +598,37 @@
             }
         }
 
-        async downloadBackup(filename) {
+        async downloadBackup(filename, btn) {
+            if (btn && btn.disabled) return;
+            const icon = btn && btn.querySelector('i');
+            if (btn) { btn.disabled = true; btn.title = 'Downloading…'; }
+            if (icon) icon.className = 'fas fa-spinner fa-spin';
             try {
-                const { res, data } = await this.api(`/api/backup-db/backup/download-link/${encodeURIComponent(filename)}`, { method: 'POST' });
-                if (!res.ok || !data.url) throw new Error(this.errorText(res, data, 'Download failed'));
-                // The browser saves the file itself (streamed to disk, any size).
+                // The page fetches the file and the browser saves it from there.
+                // A plain link would be fetched by the browser's download
+                // manager, which refuses the server's self-signed certificate
+                // ("Check Internet connection") even when the page itself was
+                // allowed. Passing a Request skips the export queue
+                // (script/async-export.js), so the file is not copied first.
+                const res = await auth.fetchWithAuth(new Request(`/api/backup-db/backup/download/${encodeURIComponent(filename)}`));
+                if (!res.ok) {
+                    let data = {};
+                    try { data = await res.json(); } catch { }
+                    throw new Error(this.errorText(res, data, 'Download failed'));
+                }
+                const url = URL.createObjectURL(await res.blob());
                 const a = document.createElement('a');
-                a.href = data.url;
+                a.href = url;
                 a.download = filename;
                 document.body.appendChild(a);
                 a.click();
                 a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 60 * 1000);
             } catch (error) {
                 this.showAlertModal('Download failed: ' + error.message, 'error', 'Download Error');
+            } finally {
+                if (btn) { btn.disabled = false; btn.title = 'Download'; }
+                if (icon) icon.className = 'fas fa-download';
             }
         }
 

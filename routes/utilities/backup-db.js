@@ -9,8 +9,7 @@
 //   - Download/delete only reach this class's own backup files.
 //   - Schedules are kept in backups/schedules.json, so a restart keeps them,
 //     and each class has its own.
-//   - Manual backups run as background jobs the page polls; downloads use
-//     single-use links streamed straight to disk.
+//   - Manual backups run as background jobs the page polls.
 // ============================================================================
 
 const fs = require("fs");
@@ -315,40 +314,10 @@ router.get("/backup/stats", ...canBackup, async (req, res) => {
 });
 
 // ----------------------------------------------------------------------------
-// Downloads. The page asks for a single-use link and lets the browser save
-// the file itself, streamed to disk: nothing is held in memory, and the
-// file never passes through the export job queue.
+// Downloads. The page fetches the file with its login and saves it itself; a
+// plain link would be refused by browsers that do not trust the server's
+// self-signed certificate. The file is streamed from disk.
 // ----------------------------------------------------------------------------
-const LINK_TTL_MS = 2 * 60 * 1000;
-const downloadLinks = new Map(); // ticket → { file, expires }
-
-/* POST /backup/download-link/:filename  →  { url } */
-router.post("/backup/download-link/:filename", ...canBackup, async (req, res) => {
-  try {
-    const cls = await classOf(req);
-    const file = resolveBackupFile(req.params.filename, cls.db, cls.name);
-    if (!file) return res.status(404).json({ success: false, error: "File not found" });
-    for (const [t, l] of downloadLinks) if (l.expires < Date.now()) downloadLinks.delete(t);
-    const ticket = crypto.randomBytes(24).toString("hex");
-    downloadLinks.set(ticket, { file, expires: Date.now() + LINK_TTL_MS });
-    res.json({ success: true, url: `${req.baseUrl}/backup/file/${ticket}` });
-  } catch (err) {
-    sendError(res, err, "Download failed.");
-  }
-});
-
-/* GET /backup/file/:ticket   the link above; works once */
-router.get("/backup/file/:ticket", (req, res) => {
-  const link = downloadLinks.get(req.params.ticket);
-  downloadLinks.delete(req.params.ticket);
-  if (!link || link.expires < Date.now() || !fs.existsSync(link.file)) {
-    return res.status(404).send("This download link has expired. Start the download again from the Backup page.");
-  }
-  res.download(link.file, path.basename(link.file), (err) => {
-    if (err && !res.headersSent) res.status(500).send("Download failed");
-  });
-});
-
 router.get("/backup/download/:filename", ...canBackup, async (req, res) => {
   try {
     const cls = await classOf(req);
