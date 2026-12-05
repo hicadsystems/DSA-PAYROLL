@@ -99,6 +99,29 @@ Manage with `DsaPayroll-App.exe status|start|stop|restart` (same for the others)
 
 Reinstall: `node install-service.js` · Remove: `node uninstall-service.js`
 
+## 5a. Several payroll apps on one server (NAVY, DIA, DSA)
+
+All three apps can run on one server and all be reached on the normal ports,
+each by its own name, e.g. `https://navypayroll.local`, `https://diapayroll.local`
+and `https://dsapayroll.local`.
+
+- Install each app in its own folder and give each its own `PORT` and `.local` domain.
+  Use database names that no other app uses.
+- Run `setup.bat` for each app. For the second and third app it reports that ports 443
+  and 80 are in use by `node.exe`: choose **4 (Share port ...)**. Never choose 2
+  (force kill): that stops the other app's proxy.
+- Every app's proxy records itself in `C:\ProgramData\HicadPayroll\proxy-sites`
+  (one small file per installation). The first proxy to get port 443 serves every app in
+  that folder, choosing the app by the name in the address and showing the browser that
+  app's own certificate. The other proxies stand by and take over within a few seconds if
+  it stops, so it does not matter which app is started first.
+- Opening the server by IP address shows a page with a link to each app.
+- `node uninstall-service.js` takes the app off that list.
+
+The proxy log (`logs/DsaPayroll-Proxy-out.log`) shows which proxy is serving
+(`HTTPS proxy →` or `Took over HTTPS port 443`) and which are standing by
+(`Standing by`), and lists the apps being served (`Sites:`).
+
 ## 6. Auto-deploy
 
 `.github/workflows/deploy.yml` runs on push to `main` on the self-hosted runner: robocopy

@@ -48,6 +48,21 @@ removeService("DsaPayroll-App");
 removeService("DsaPayroll-Watcher");
 removeService("DsaPayroll-mDNS");
 
+// Take this app off the list the shared HTTPS proxy serves (same folder and
+// file name as proxy.js uses), so another app's proxy stops forwarding to it.
+try {
+  const dir =
+    process.env.PAYROLL_PROXY_DIR ||
+    (process.env.ProgramData
+      ? path.join(process.env.ProgramData, "HicadPayroll", "proxy-sites")
+      : path.join(require("os").homedir(), ".hicad-payroll", "proxy-sites"));
+  const hash = require("crypto").createHash("sha1").update(path.resolve(ROOT).toLowerCase()).digest("hex").slice(0, 8);
+  fs.unlinkSync(path.join(dir, `dsa-${hash}.json`));
+  console.log("\nRemoved from the shared HTTPS proxy list.");
+} catch {
+  /* not listed */
+}
+
 console.log("\n==========================================");
 console.log("All services removed.");
 console.log("Run node install-service.js to re-register.");

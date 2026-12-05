@@ -305,6 +305,10 @@ async function installService({ id, name, description, script }) {
     console.log("LAN Access (no client setup needed):");
     console.log("  https://[your-domain].local");
     console.log("");
+    console.log("Other payroll apps on this server (NAVY, DIA, DSA) can share");
+    console.log("port 443: the first proxy to start serves them all, each by its");
+    console.log("own .local name; the others stand by and take over if it stops.");
+    console.log("");
     console.log("Logs:");
     console.log("  logs/DsaPayroll-App-out.log");
     console.log("  logs/DsaPayroll-Proxy-out.log");
