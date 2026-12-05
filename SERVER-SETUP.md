@@ -60,6 +60,11 @@ SUPER_ADMIN_ROLES=Administrator   # overall admin until one is ticked in Role Ma
 `LOCAL_IP`, `LOCAL_DOMAIN`, `BIND_ADDRESS`, `HTTPS_PORT` and `HTTP_PORT` are written
 automatically by `setup.bat`.
 
+Backups and restores run `mysqldump` / `mysql` on this server (not on the computer the backup
+is started from). The app finds them on the PATH, in the database server's own folder or in the
+usual MySQL, MariaDB, XAMPP and WAMP folders. If they are elsewhere, set `MYSQL_BIN_DIR` to the
+folder that holds `mysqldump.exe`.
+
 ## 4. Run the installer
 
 ```cmd

@@ -43,7 +43,7 @@ const verifyToken = require("../../middware/authentication");
 const { requireMenu, isSuperAdmin, clearCache } = require("../../middware/backupAuth");
 const maintenance = require("../../lib/maintenance");
 const { analyzeDump, openDump, createRestoreFilter } = require("../../services/backup/dumpFormat");
-const { withCredentials, spawnTool, tailCollector } = require("../../services/backup/mysqlCli");
+const { withCredentials, spawnTool, tailCollector, notFoundMessage } = require("../../services/backup/mysqlCli");
 const {
   createBackup,
   listBackups,
@@ -652,7 +652,7 @@ router.post("/restore", ...canRestore, async (req, res) => {
               done(
                 new Error(
                   e.code === "ENOENT"
-                    ? "The mysql client was not found. Install the MySQL client tools or set MYSQL_BIN_DIR."
+                    ? notFoundMessage("mysql")
                     : "Could not start mysql: " + e.message,
                 ),
               ),
