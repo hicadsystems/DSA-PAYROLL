@@ -178,15 +178,24 @@ class EmployeeChangeHistoryService {
   compareRecords(historyRecord, currentRecord, lookupData) {
     const fields = this.getComparableFields();
     const changes = [];
+    // The two tables may spell a column differently (TITLEDESC in
+    // py_emplhistory, Titledesc in hr_employees), so look names up ignoring
+    // case. A field only one of them holds is not compared: it would show as
+    // a change to or from "(empty)" that never happened.
+    const lower = (rec) => Object.fromEntries(Object.entries(rec).map(([k, v]) => [k.toLowerCase(), v]));
+    const oldRec = lower(historyRecord);
+    const newRec = lower(currentRecord);
 
     fields.forEach(field => {
-      const oldValue = (historyRecord[field] || '').toString().trim();
-      const newValue = (currentRecord[field] || '').toString().trim();
+      const key = field.toLowerCase();
+      if (!(key in oldRec) || !(key in newRec)) return;
+      const oldValue = (oldRec[key] || '').toString().trim();
+      const newValue = (newRec[key] || '').toString().trim();
 
       if (oldValue !== newValue) {
         // Get bankcode for bank branch resolution
-        const oldBankcode = historyRecord.Bankcode || '';
-        const newBankcode = currentRecord.Bankcode || '';
+        const oldBankcode = oldRec.bankcode || '';
+        const newBankcode = newRec.bankcode || '';
 
         const oldResolved = this.resolveFieldValue(field, oldValue || '(empty)', oldBankcode, lookupData);
         const newResolved = this.resolveFieldValue(field, newValue || '(empty)', newBankcode, lookupData);

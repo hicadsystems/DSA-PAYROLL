@@ -1,6 +1,7 @@
 const express = require("express");
 const pool = require("../../config/db"); // mysql2 pool
 const verifyToken = require("../../middware/authentication");
+const { logEmployeeHistory } = require("../helpers/emplHistoryLogger");
 //const { attachPayrollClass } = require('../../middware/attachPayrollClass');
 const router = express.Router();
 
@@ -881,6 +882,19 @@ router.put("/employees/:id", verifyToken, async (req, res) => {
     console.log("=== UPDATE EMPLOYEE ===");
     console.log("Employee ID:", id);
     console.log("Received fields:", Object.keys(req.body));
+
+    // Record the employee as they are now, before the change, for the
+    // "Changes in Personnel Details" report. A change that cannot be recorded
+    // is not saved, so the report never misses one.
+    try {
+      await logEmployeeHistory(id);
+    } catch (err) {
+      console.error(`❌ [emplHistory] ${id}: ${err.message}`);
+      return res.status(500).json({
+        success: false,
+        error: `Not saved: the change could not be recorded for the change report (${err.message}).`,
+      });
+    }
 
     // Prevent payroll class from being modified
     if (req.body.payrollclass) {
