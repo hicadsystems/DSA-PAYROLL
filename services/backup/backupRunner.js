@@ -18,7 +18,7 @@ const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
 const pool = require("../../config/db");
-const { withCredentials, spawnTool, tailCollector } = require("./mysqlCli");
+const { withCredentials, spawnTool, tailCollector, notFoundMessage } = require("./mysqlCli");
 const { writeHeader } = require("./dumpFormat");
 
 const LOCAL_DIR = path.resolve(process.cwd(), "backups");
@@ -150,7 +150,7 @@ async function createBackup({
             done(
               new Error(
                 e.code === "ENOENT"
-                  ? "mysqldump was not found. Install the MySQL client tools or set MYSQL_BIN_DIR."
+                  ? notFoundMessage("mysqldump")
                   : "Could not start mysqldump: " + e.message,
               ),
             ),
