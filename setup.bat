@@ -129,7 +129,10 @@ if defined P443_PID (
     echo   [1] Use a different HTTPS port ^(recommended: 8443^)
     echo   [2] Force kill it and use 443
     echo   [3] Abort
-    set /p "C443=Choose [1/2/3]: "
+    echo   [4] Share port 443 with the other payroll app on this server ^(NAVY, DIA or DSA^)
+    echo       Choose 4 when !P443_NAME! is node.exe and another payroll app is installed here:
+    echo       one proxy then serves every payroll app on port 443, each by its own name.
+    set /p "C443=Choose [1/2/3/4]: "
     if "!C443!"=="1" (
         set /p "HTTPS_PORT=Enter alternative HTTPS port [8443]: "
         if not defined HTTPS_PORT set "HTTPS_PORT=8443"
@@ -138,6 +141,9 @@ if defined P443_PID (
         taskkill /PID !P443_PID! /F >nul 2>&1
         set "HTTPS_PORT=443"
         echo [OK] Killed PID !P443_PID! — port 443 freed
+    ) else if "!C443!"=="4" (
+        set "HTTPS_PORT=443"
+        echo [OK] Sharing port 443 with the other payroll app^(s^) on this server
     ) else (
         echo [ABORTED] Free port 443 manually then re-run.
         pause
@@ -159,7 +165,10 @@ if defined P80_PID (
     echo   [1] Use a different HTTP port ^(recommended: 8080^)
     echo   [2] Force kill it and use 80
     echo   [3] Abort
-    set /p "C80=Choose [1/2/3]: "
+    echo   [4] Share port 80 with the other payroll app on this server ^(NAVY, DIA or DSA^)
+    echo       Choose 4 when !P80_NAME! is node.exe and another payroll app is installed here:
+    echo       one proxy then serves every payroll app on port 80, each by its own name.
+    set /p "C80=Choose [1/2/3/4]: "
     if "!C80!"=="1" (
         set /p "HTTP_PORT=Enter alternative HTTP port [8080]: "
         if not defined HTTP_PORT set "HTTP_PORT=8080"
@@ -168,6 +177,9 @@ if defined P80_PID (
         taskkill /PID !P80_PID! /F >nul 2>&1
         set "HTTP_PORT=80"
         echo [OK] Killed PID !P80_PID! — port 80 freed
+    ) else if "!C80!"=="4" (
+        set "HTTP_PORT=80"
+        echo [OK] Sharing port 80 with the other payroll app^(s^) on this server
     ) else (
         echo [ABORTED] Free port 80 manually then re-run.
         pause
