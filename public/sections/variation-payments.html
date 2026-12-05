@@ -116,6 +116,12 @@
         <i class="fas fa-file-alt mr-2"></i>Generate Report
       </button>
       <button
+        id="batchUploadVariationBtn"
+        class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700"
+      >
+        <i class="fas fa-file-upload mr-2"></i>Batch Upload
+      </button>
+      <button
         id="quickNav-payments-deductions"
         onclick="
           window.navigation.navigateToSection(
@@ -128,6 +134,59 @@
         View Payments/Deductions
       </button>
     </div>
+  </div>
+
+  <!-- Batch Upload (hidden by default) -->
+  <div
+    id="variationBatchPanel"
+    class="hidden bg-white border border-gray-200 rounded-lg shadow p-4 mb-6"
+  >
+    <div class="flex justify-between items-center mb-2">
+      <h3 class="text-lg font-semibold text-gray-800">
+        Batch Upload Variations
+      </h3>
+      <button
+        type="button"
+        id="variationBatchClose"
+        class="text-gray-500 hover:text-gray-600 px-2"
+        title="Close"
+      >
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+    <p class="text-sm text-gray-600 mb-2">
+      Upload an Excel or CSV file with the columns <b>Service No</b>,
+      <b>Payment Type</b>, <b>Action</b> (Add or Deduct) and <b>Amount</b>, one
+      row per variation. The template has drop-down lists of the payment types.
+    </p>
+    <p class="text-xs text-gray-500 mb-4">
+      All or nothing: if any row is wrong, nothing is saved and each problem is
+      listed with its row number. If an employee already has a variation of the
+      same payment type, its action and amount are replaced.
+    </p>
+    <div class="flex flex-wrap items-center gap-3">
+      <button
+        type="button"
+        id="variationTemplateBtn"
+        class="bg-gray-300 text-gray-800 px-4 py-2 rounded hover:bg-gray-400"
+      >
+        <i class="fas fa-file-excel mr-2"></i>Download Template
+      </button>
+      <input
+        type="file"
+        id="variationBatchFile"
+        accept=".xlsx,.xls,.csv"
+        class="text-sm border border-gray-300 rounded px-2 py-1"
+      />
+      <button
+        type="button"
+        id="variationBatchUploadBtn"
+        class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 disabled:opacity-50"
+      >
+        <i class="fas fa-upload mr-2"></i>Upload
+      </button>
+    </div>
+    <div id="variationBatchResult" class="mt-4 hidden"></div>
   </div>
 
   <!-- Create New Form (hidden by default) -->
@@ -1279,6 +1338,121 @@
     }
 
     applyQuickNavAccess();
+
+    // ── Batch upload ───────────────────────────────────────────────
+    (function setupBatchUpload() {
+      const panel = document.getElementById("variationBatchPanel");
+      const openBtn = document.getElementById("batchUploadVariationBtn");
+      const closeBtn = document.getElementById("variationBatchClose");
+      const templateBtn = document.getElementById("variationTemplateBtn");
+      const fileInput = document.getElementById("variationBatchFile");
+      const uploadBtn = document.getElementById("variationBatchUploadBtn");
+      const result = document.getElementById("variationBatchResult");
+      if (!panel || !openBtn) return;
+
+      const esc = (v) =>
+        String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+      const money = (n) =>
+        Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+      function showResult(html) {
+        result.innerHTML = html;
+        result.classList.remove("hidden");
+      }
+
+      function table(headers, rows) {
+        const th = headers.map((h) => `<th class="sticky top-0 bg-gray-100 text-left px-2 py-1">${esc(h)}</th>`).join("");
+        const body = rows
+          .map((cells) => `<tr>${cells.map((c) => `<td class="px-2 py-1 border-b">${c}</td>`).join("")}</tr>`)
+          .join("");
+        return `<div class="max-h-60 overflow-y-auto border border-gray-200 rounded mt-2"><table class="min-w-full text-sm"><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></div>`;
+      }
+
+      openBtn.addEventListener("click", () => {
+        panel.classList.toggle("hidden");
+        if (!panel.classList.contains("hidden")) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+      closeBtn.addEventListener("click", () => panel.classList.add("hidden"));
+
+      templateBtn.addEventListener("click", async () => {
+        if (templateBtn.disabled) return;
+        templateBtn.disabled = true;
+        try {
+          const res = await auth.fetchWithAuth("/batchvariation/template");
+          if (!res.ok) {
+            let data = {};
+            try { data = await res.json(); } catch { }
+            throw new Error(data.error || data.message || `HTTP ${res.status}`);
+          }
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "variation-upload-template.xlsx";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 60 * 1000);
+        } catch (error) {
+          showError("Could not download the template: " + error.message);
+        } finally {
+          templateBtn.disabled = false;
+        }
+      });
+
+      uploadBtn.addEventListener("click", async () => {
+        if (uploadBtn.disabled) return;
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) {
+          showResult('<div class="bg-red-50 border border-red-200 text-red-700 rounded p-3 text-sm">Choose an Excel or CSV file first.</div>');
+          return;
+        }
+        const icon = uploadBtn.querySelector("i");
+        uploadBtn.disabled = true;
+        if (icon) icon.className = "fas fa-spinner fa-spin mr-2";
+        showResult('<div class="text-sm text-gray-600">Checking and saving the file…</div>');
+        try {
+          const fd = new FormData();
+          fd.append("file", file);
+          const res = await auth.fetchWithAuth("/batchvariation/upload", { method: "POST", body: fd });
+          let data = {};
+          try { data = await res.json(); } catch { }
+
+          if (res.ok && data.success) {
+            const rows = (data.rows || []).map((r) => [
+              esc(r.row),
+              esc(r.emplId),
+              esc(r.name),
+              esc(r.type) + (r.typeDesc ? ` <span class="text-gray-500">${esc(r.typeDesc)}</span>` : ""),
+              esc(r.action),
+              esc(money(r.amount)),
+              r.status === "updated"
+                ? `Replaced <span class="text-gray-500">(was ${esc(r.previous && r.previous.action)} ${esc(r.previous && r.previous.amount != null ? money(r.previous.amount) : "")})</span>`
+                : "New",
+            ]);
+            showResult(
+              `<div class="bg-green-50 border border-green-200 text-green-800 rounded p-3 text-sm font-medium"><i class="fas fa-check-circle mr-2"></i>${esc(data.message)}</div>` +
+                table(["Row", "Service No", "Name", "Payment Type", "Action", "Amount", "Result"], rows),
+            );
+            fileInput.value = "";
+            currentPage = 1;
+            loadVariations();
+          } else {
+            const errs = data.errors || [];
+            const rows = errs.map((e) => [esc(e.sheet), esc(e.row), esc(e.svc), esc(e.type), `<span class="text-red-700">${esc(e.error)}</span>`]);
+            const msg = data.error || data.message || (res.status === 413 ? "The file is too large" : `Upload failed (HTTP ${res.status})`);
+            showResult(
+              `<div class="bg-red-50 border border-red-200 text-red-700 rounded p-3 text-sm font-medium"><i class="fas fa-exclamation-triangle mr-2"></i>${esc(msg)}</div>` +
+                (rows.length ? table(["Sheet", "Row", "Service No", "Payment Type", "Problem"], rows) : ""),
+            );
+          }
+        } catch (error) {
+          showResult(`<div class="bg-red-50 border border-red-200 text-red-700 rounded p-3 text-sm">Upload failed: ${esc(error.message)}</div>`);
+        } finally {
+          uploadBtn.disabled = false;
+          if (icon) icon.className = "fas fa-upload mr-2";
+        }
+      });
+    })();
 
     loadVariations();
     fetchEmployees();
