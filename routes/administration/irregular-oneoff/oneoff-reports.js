@@ -38,6 +38,191 @@ async function getPayrollPeriod() {
 }
 
 // ============================================
+// Helpers: where the calculated one-off amounts are
+// ============================================
+// Each payroll class keeps its own py_calculation (in that class's
+// database); staff and banks are shared. One class reads the database the
+// user is logged into; "All Classes" reads every class's database in turn,
+// as the original system did.
+const ORG_NAME = "DEFENCE Space Administration";
+const qid = (name) => "`" + String(name).replace(/`/g, "``") + "`";
+
+async function classSources(payrollClass, allClasses) {
+  if (!allClasses) return [{ classcode: payrollClass, prefix: "" }];
+  const [classes] = await pool.query(
+    `SELECT classcode, MAX(db_name) AS db_name FROM py_payrollclass
+     WHERE db_name IS NOT NULL AND db_name <> ''
+     GROUP BY classcode ORDER BY classcode`,
+  );
+  if (!classes.length) return [];
+  const [found] = await pool.query(
+    `SELECT DISTINCT table_schema AS db FROM information_schema.tables
+     WHERE LOWER(table_name) = 'py_calculation' AND table_schema IN (?)`,
+    [classes.map((c) => c.db_name)],
+  );
+  const have = new Set(found.map((f) => String(f.db).toLowerCase()));
+  return classes
+    .filter((c) => have.has(String(c.db_name).toLowerCase()))
+    .map((c) => ({ classcode: c.classcode, prefix: qid(c.db_name) + "." }));
+}
+
+// One row per employee and one-off type, sorted by bank, branch, employee
+async function getReportRows({ payrollClass, allClasses = false, specificType = null }) {
+  const rows = [];
+  for (const src of await classSources(payrollClass, allClasses)) {
+    const p = src.prefix;
+    let sql = `SELECT
+        e.EMPL_ID AS empno, e.surname, e.othername, e.Title AS title,
+        e.BankACNumber AS acctno, e.gsm_number, e.payrollclass,
+        COALESCE(b.bankname, 'Unknown Bank') AS bankname,
+        COALESCE(b.branchname, 'Unknown Branch') AS bankbranch,
+        COALESCE(b.cbn_code, '') AS cbn_bank,
+        COALESCE(b.cbn_branch, '') AS cbn_branch,
+        c.his_type AS one_type,
+        COALESCE(et.elmdesc, ot.one_type, '') AS one_desc,
+        c.amtthismth AS net
+      FROM ${p}py_calculation c
+      INNER JOIN hr_employees e ON c.his_empno = e.EMPL_ID
+      LEFT JOIN py_bank b
+        ON b.bankcode = COALESCE(e.bankcode, 'miscode') AND b.branchcode = COALESCE(e.bankbranch, '000')
+      LEFT JOIN ${p}py_oneofftype ot ON c.his_type = ot.one_type
+      LEFT JOIN ${p}py_elementtype et ON c.his_type = et.PaymentType
+      WHERE e.payrollclass = ?`;
+    const params = [src.classcode];
+    if (specificType) {
+      sql += " AND c.his_type = ?";
+      params.push(specificType);
+    }
+    const [r] = await pool.query(sql, params);
+    rows.push(...r);
+  }
+  const key = (r) => [r.bankname, r.bankbranch, r.empno].map((v) => String(v || "").toUpperCase());
+  rows.sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] < kb[i] ? -1 : 1;
+    return 0;
+  });
+  return rows;
+}
+
+// Per one-off type: description, number of staff, total
+async function getSummaryRows(payrollClass, allClasses = false) {
+  const byType = new Map();
+  for (const r of await getReportRows({ payrollClass, allClasses })) {
+    if (!byType.has(r.one_type)) {
+      byType.set(r.one_type, { payment_type: r.one_type, description: r.one_desc, staff: new Set(), total_amount: 0 });
+    }
+    const t = byType.get(r.one_type);
+    t.staff.add(`${r.payrollclass}|${r.empno}`);
+    t.total_amount += parseFloat(r.net) || 0;
+  }
+  return [...byType.values()]
+    .sort((a, b) => (a.payment_type < b.payment_type ? -1 : 1))
+    .map(({ staff, ...t }) => ({ ...t, employee_count: staff.size }));
+}
+
+// ============================================
+// Helper: UBA bank upload sheet
+// ============================================
+// One credit per employee (all their one-off amounts added up). As in the
+// original system, cash payees (bank name starting CASH) and nothing-to-pay
+// lines are left out; so are staff whose amounts add up to less than zero.
+function buildUbaWorkbook(rows, period) {
+  const perEmp = new Map();
+  for (const r of rows) {
+    const k = `${r.payrollclass}|${r.empno}`;
+    if (!perEmp.has(k)) perEmp.set(k, { ...r, net: 0 });
+    perEmp.get(k).net += parseFloat(r.net) || 0;
+  }
+  const pay = [...perEmp.values()]
+    .map((r) => ({ ...r, net: Math.round(r.net * 100) / 100 }))
+    .filter((r) => r.net > 0 && !String(r.bankname || "").trim().toUpperCase().startsWith("CASH"));
+
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = ORG_NAME;
+  workbook.created = new Date();
+  const ws = workbook.addWorksheet("UBA Upload");
+  const headers = [
+    "S/N", "Svc No", "Beneficiary Name", "Account Number", "Bank", "Branch",
+    "CBN Bank Code", "CBN Branch Code", "Amount", "Narration", "Phone",
+  ];
+  ws.addRow(headers).font = { bold: true };
+  const narration = `ONE-OFF PAYMENT ${String(period.label || "").toUpperCase()}`.trim();
+  pay.forEach((r, i) => {
+    ws.addRow([
+      i + 1,
+      r.empno,
+      [r.title, r.surname, r.othername].filter(Boolean).join(" "),
+      r.acctno ? String(r.acctno) : "",
+      r.bankname,
+      r.bankbranch,
+      r.cbn_bank ? String(r.cbn_bank) : "",
+      r.cbn_branch ? String(r.cbn_branch) : "",
+      r.net,
+      narration,
+      r.gsm_number ? String(r.gsm_number) : "",
+    ]);
+  });
+  [6, 12, 34, 16, 26, 22, 14, 15, 16, 34, 16].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+  for (const c of [4, 7, 8, 11]) ws.getColumn(c).numFmt = "@";
+  ws.getColumn(9).numFmt = "#,##0.00";
+  return { workbook, count: pay.length, total: pay.reduce((s, r) => s + r.net, 0) };
+}
+
+// ============================================
+// POST /copy-to-history - keep this period's one-off amounts
+// ============================================
+// Copies the calculated amounts of the class the user is logged into to
+// py_oneoffhistory under the current payroll period (YYYYMM). If that
+// period was copied before, it is only replaced when the user confirms.
+router.post("/copy-to-history", verifyToken, async (req, res) => {
+  try {
+    const period = await getPayrollPeriod();
+    const hisPeriod = `${period.year}${String(period.month).padStart(2, "0")}`;
+    const replace = req.body && req.body.replace === true;
+
+    const [[{ n: calculated }]] = await pool.query("SELECT COUNT(*) AS n FROM py_calculation");
+    if (!calculated) {
+      return res.status(400).json({ success: false, message: "Nothing has been calculated to copy." });
+    }
+    const [[{ n: existing }]] = await pool.query(
+      "SELECT COUNT(*) AS n FROM py_oneoffhistory WHERE his_period = ?",
+      [hisPeriod],
+    );
+    if (existing && !replace) {
+      return res.status(409).json({
+        success: false,
+        exists: existing,
+        period: hisPeriod,
+        label: period.label,
+        message: `${period.label} is already in history (${existing} lines). Replace it?`,
+      });
+    }
+    let copied = 0;
+    await pool.transaction(async (conn) => {
+      await conn.query("DELETE FROM py_oneoffhistory WHERE his_period = ?", [hisPeriod]);
+      const [r] = await conn.query(
+        `INSERT INTO py_oneoffhistory (his_period, his_empno, his_type, his_amount)
+         SELECT ?, his_empno, his_type, amtthismth FROM py_calculation`,
+        [hisPeriod],
+      );
+      copied = r.affectedRows;
+    });
+    res.json({
+      success: true,
+      period: hisPeriod,
+      label: period.label,
+      copied,
+      replaced: existing,
+      message: `${copied} lines copied to history for ${period.label}.`,
+    });
+  } catch (err) {
+    console.error("❌ Error copying one-off payments to history:", err.message);
+    res.status(500).json({ success: false, message: "Failed to copy to history", error: err.message });
+  }
+});
+
+// ============================================
 // Helper: Launch Puppeteer browser (fixes EACCES on Sparticuz Chromium)
 // No longer used: PDFs here go through lib/chromiumPdfGenerator.js withPage()
 // (one shared browser, app-wide limit). Kept for reference.
@@ -192,7 +377,6 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
       specificType = null,
       allClasses = false,
       ubaUpload = false,
-      ippis = false,
     } = req.body;
 
     if (!payrollClass && !allClasses) {
@@ -214,7 +398,32 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
       }
     }
 
+    if (allClasses) classDescription = "ALL CLASSES";
+
     const workStation = req.user_fullname || req.user_email || req.user_id;
+
+    // UBA bank upload: a data sheet for the bank, whatever report is chosen
+    if (ubaUpload) {
+      const period = await getPayrollPeriod();
+      const { workbook, count } = buildUbaWorkbook(await getReportRows({ payrollClass, allClasses }), period);
+      if (!count) {
+        return res.status(404).json({
+          success: false,
+          message: "Nobody to pay by bank: no one-off amounts above zero outside CASH.",
+        });
+      }
+      res.setHeader(
+        "Content-Type",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      );
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename=oneoff_uba_upload_${Date.now()}.xlsx`,
+      );
+      await workbook.xlsx.write(res);
+      res.end();
+      return;
+    }
 
     // Handle summary report differently
     if (reportType === "summary") {
@@ -222,7 +431,7 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
       workbook.creator = "DEFENCE Space Administration";
       workbook.created = new Date();
 
-      await generateSummaryExcel(workbook, payrollClass, classDescription);
+      await generateSummaryExcel(workbook, payrollClass, classDescription, allClasses);
 
       res.setHeader(
         "Content-Type",
@@ -237,122 +446,12 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
       return;
     }
 
-    // Get employees with calculations
-    let employeeQuery = `
-      SELECT DISTINCT
-        e.EMPL_ID, e.surname, e.othername, e.Title,
-        e.bankcode, e.bankbranch, e.BankACNumber, e.gsm_number, e.payrollclass
-      FROM hr_employees e
-      INNER JOIN py_calculation c ON e.EMPL_ID = c.his_empno
-    `;
-
-    const employeeParams = [];
-
-    if (!allClasses) {
-      employeeQuery += " WHERE e.payrollclass = ?";
-      employeeParams.push(payrollClass);
-    }
-
-    if (specificType) {
-      employeeQuery += allClasses ? " WHERE" : " AND";
-      employeeQuery += " c.his_type = ?";
-      employeeParams.push(specificType);
-    }
-
-    employeeQuery += " ORDER BY e.bankcode, e.bankbranch, e.EMPL_ID";
-
-    const [employees] = await pool.query(employeeQuery, employeeParams);
-
-    // Build report data in memory — batch the bank lookups to reduce round trips
-    const reportData = [];
-
-    // Pre-fetch all unique bank/branch combinations in one query
-    const uniqueBanks = [
-      ...new Set(
-        employees.map(
-          (e) => `${e.bankcode || "miscode"}|${e.bankbranch || "000"}`,
-        ),
-      ),
-    ];
-    const bankCache = {};
-
-    for (const bankKey of uniqueBanks) {
-      const [bankCode, branchCode] = bankKey.split("|");
-      const [bankInfo] = await pool.query(
-        `SELECT bankname, branchname, cbn_code, cbn_branch 
-         FROM py_bank 
-         WHERE bankcode = ? AND branchcode = ?`,
-        [bankCode, branchCode],
-      );
-      bankCache[bankKey] = {
-        bankName: bankInfo[0]?.bankname || "Unknown Bank",
-        branchName: bankInfo[0]?.branchname || "Unknown Branch",
-        cbnCode: bankInfo[0]?.cbn_code || "",
-        cbnBranch: bankInfo[0]?.cbn_branch || "",
-      };
-    }
-
-    // Process employees in batches — fetch calculations in bulk
-    for (let i = 0; i < employees.length; i += BATCH_SIZE) {
-      const batch = employees.slice(i, i + BATCH_SIZE);
-      const empIds = batch.map((e) => e.EMPL_ID);
-
-      let calcQuery = `
-        SELECT 
-          c.his_empno,
-          c.his_type, 
-          c.amtthismth, 
-          COALESCE(et.elmdesc, ot.one_type, '') as one_desc
-        FROM py_calculation c
-        LEFT JOIN py_oneofftype ot ON c.his_type = ot.one_type
-        LEFT JOIN py_elementtype et ON c.his_type = et.PaymentType
-        WHERE c.his_empno IN (?)
-      `;
-
-      const calcParams = [empIds];
-
-      if (specificType) {
-        calcQuery += " AND c.his_type = ?";
-        calcParams.push(specificType);
-      }
-
-      const [calculations] = await pool.query(calcQuery, calcParams);
-
-      // Group calculations by employee for quick lookup
-      const calcsByEmp = {};
-      calculations.forEach((calc) => {
-        if (!calcsByEmp[calc.his_empno]) calcsByEmp[calc.his_empno] = [];
-        calcsByEmp[calc.his_empno].push(calc);
-      });
-
-      // Build report rows
-      for (const emp of batch) {
-        const bankKey = `${emp.bankcode || "miscode"}|${emp.bankbranch || "000"}`;
-        const bankData = bankCache[bankKey];
-
-        const empCalcs = calcsByEmp[emp.EMPL_ID] || [];
-        for (const calc of empCalcs) {
-          reportData.push({
-            work_station: workStation,
-            empno: emp.EMPL_ID,
-            one_type: calc.his_type,
-            one_desc: calc.one_desc,
-            title: emp.Title,
-            surname: emp.surname,
-            othername: emp.othername,
-            bankname: bankData.bankName,
-            bankbranch: bankData.branchName,
-            acctno: emp.BankACNumber,
-            cbn_bank: bankData.cbnCode,
-            cbn_branch: bankData.cbnBranch,
-            net: calc.amtthismth,
-            rec_count: 0,
-            payrollclass: emp.payrollclass,
-            gsm_number: emp.gsm_number,
-          });
-        }
-      }
-    }
+    // One row per employee and type, from this class or every class
+    const reportData = (await getReportRows({ payrollClass, allClasses, specificType })).map((r) => ({
+      ...r,
+      work_station: workStation,
+      rec_count: 0,
+    }));
 
     // ✅ Fetch specificType description for remittance label
     let specificTypeLabel = null;
@@ -382,7 +481,6 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
         workbook,
         reportData,
         classDescription,
-        ippis,
       );
     } else if (reportType === "analysis") {
       await generateAnalysisGroupedExcel(
@@ -425,7 +523,7 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
 router.post("/generate-pdf-report", verifyToken, async (req, res) => {
   try {
     const workStation = req.user_fullname || req.user_email || req.user_id;
-    const { reportType = "bank", payrollClass, specificType = null } = req.body;
+    const { reportType = "bank", payrollClass, specificType = null, allClasses = false } = req.body;
 
     // Get payroll period from py_stdrate
     const period = await getPayrollPeriod();
@@ -442,6 +540,8 @@ router.post("/generate-pdf-report", verifyToken, async (req, res) => {
       }
     }
 
+    if (allClasses) classDescription = "ALL CLASSES";
+
     // Handle summary report
     if (reportType === "summary") {
       const _isProdS =
@@ -451,6 +551,7 @@ router.post("/generate-pdf-report", verifyToken, async (req, res) => {
         classDescription,
         period,
         _isProdS,
+        allClasses,
       );
 
       // Shared Chromium, through the app-wide PDF gate (lib/pdfGate.js)
@@ -488,27 +589,7 @@ router.post("/generate-pdf-report", verifyToken, async (req, res) => {
       return;
     }
 
-    // Fetch report data directly from live tables
-    let pdfQuery = `SELECT
-        e.EMPL_ID as empno, e.surname, e.othername, e.Title as title,
-        e.BankACNumber as acctno,
-        b.bankname, b.branchname as bankbranch,
-        c.his_type as one_type,
-        COALESCE(et.elmdesc, ot.one_type, '') as one_desc,
-        c.amtthismth as net
-       FROM py_calculation c
-       INNER JOIN hr_employees e ON c.his_empno = e.EMPL_ID
-       LEFT JOIN py_bank b ON e.bankcode = b.bankcode AND e.bankbranch = b.branchcode
-       LEFT JOIN py_oneofftype ot ON c.his_type = ot.one_type
-       LEFT JOIN py_elementtype et ON c.his_type = et.PaymentType
-       WHERE e.payrollclass = ?`;
-    const pdfParams = [payrollClass];
-    if (specificType) {
-      pdfQuery += " AND c.his_type = ?";
-      pdfParams.push(specificType);
-    }
-    pdfQuery += " ORDER BY b.bankname, b.branchname, e.EMPL_ID";
-    const [reportData] = await pool.query(pdfQuery, pdfParams);
+    const reportData = await getReportRows({ payrollClass, allClasses, specificType });
 
     if (reportData.length === 0) {
       return res.status(404).json({
@@ -682,7 +763,6 @@ async function generateBankGroupedExcel(
   workbook,
   data,
   classDescription,
-  ippis = false,
 ) {
   const groups = {};
 
@@ -1046,22 +1126,8 @@ async function generateRemittanceExcel(
 // ============================================
 // Helper: Generate Summary Excel
 // ============================================
-async function generateSummaryExcel(workbook, payrollClass, classDescription) {
-  const [summaryData] = await pool.query(
-    `SELECT 
-      c.his_type as payment_type,
-      COALESCE(et.elmdesc, ot.one_type, '') as description,
-      COUNT(DISTINCT c.his_empno) as employee_count,
-      SUM(c.amtthismth) as total_amount
-    FROM py_calculation c
-    LEFT JOIN py_oneofftype ot ON c.his_type = ot.one_type
-    LEFT JOIN py_elementtype et ON c.his_type = et.PaymentType
-    INNER JOIN hr_employees e ON c.his_empno = e.EMPL_ID
-    WHERE e.payrollclass = ?
-    GROUP BY c.his_type, et.elmdesc, ot.one_type
-    ORDER BY c.his_type`,
-    [payrollClass],
-  );
+async function generateSummaryExcel(workbook, payrollClass, classDescription, allClasses = false) {
+  const summaryData = await getSummaryRows(payrollClass, allClasses);
 
   const worksheet = workbook.addWorksheet("Summary");
 
@@ -1433,22 +1499,9 @@ async function generateSummaryPDFHTML(
   classDescription,
   period,
   isProduction = false,
+  allClasses = false,
 ) {
-  const [summaryData] = await pool.query(
-    `SELECT 
-      c.his_type as payment_type,
-      COALESCE(et.elmdesc, ot.one_type, '') as description,
-      COUNT(DISTINCT c.his_empno) as employee_count,
-      SUM(c.amtthismth) as total_amount
-    FROM py_calculation c
-    LEFT JOIN py_oneofftype ot ON c.his_type = ot.one_type
-    LEFT JOIN py_elementtype et ON c.his_type = et.PaymentType
-    INNER JOIN hr_employees e ON c.his_empno = e.EMPL_ID
-    WHERE e.payrollclass = ?
-    GROUP BY c.his_type, et.elmdesc, ot.one_type
-    ORDER BY c.his_type`,
-    [payrollClass],
-  );
+  const summaryData = await getSummaryRows(payrollClass, allClasses);
 
   const grandTotal = summaryData.reduce(
     (sum, r) => sum + parseFloat(r.total_amount),

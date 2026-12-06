@@ -228,8 +228,8 @@ const pool = {
       throw new Error(`❌ No database selected for session ${sessionId}`);
     }
 
+    const connection = await adapter.getConnection(currentDatabase);
     try {
-      const connection = await adapter.getConnection(currentDatabase);
       await adapter.beginTransaction(connection);
 
       const smartConnection = {
@@ -250,14 +250,21 @@ const pool = {
 
       const result = await callback(smartConnection);
       await adapter.commitTransaction(connection);
-      adapter.releaseConnection(connection);
       return result;
     } catch (error) {
+      // Undo the half-done work and free the connection (as in NAVY)
+      try {
+        await adapter.rollbackTransaction(connection);
+      } catch (rollbackError) {
+        console.error("❌ Rollback failed:", rollbackError.message);
+      }
       console.error(
         `❌ Transaction error on ${currentDatabase}:`,
         error.message,
       );
       throw error;
+    } finally {
+      adapter.releaseConnection(connection);
     }
   },
 
