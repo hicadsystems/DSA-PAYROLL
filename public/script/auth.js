@@ -23,9 +23,111 @@
         "click",
       ];
 
+      // Work in progress keeps the session open (see isBusy)
+      this.pendingRequests = 0;
+      this.lastRequestEnd = 0;
+      this.RECENT_REQUEST_MS = 6000; // job pages poll every 1-2 s
+      this.LONG_WAIT_MS = 30000; // background checks are shorter than this
+      this.RESUME_KEY = "resume_class";
+      this.trackRequests();
+
       // Auto-initialize if logged in AND on dashboard
       if (this.isLoggedIn() && this.isDashboard()) {
         this.startInactivityTracking();
+        this.resumeClassAfterTimeout();
+      }
+    }
+
+    // ============================================
+    // WORK IN PROGRESS
+    // ============================================
+    // A long job (payroll calculation, save/recall, reports, backups,
+    // uploads) is a request still running, or one a page keeps polling.
+    // The inactivity logout waits for it instead of cutting it off.
+
+    trackRequests() {
+      if (window.__authFetchTracked) return;
+      window.__authFetchTracked = true;
+      const self = this;
+      const nativeFetch = window.fetch.bind(window);
+      window.fetch = function () {
+        self.pendingRequests++;
+        const done = () => {
+          self.pendingRequests = Math.max(0, self.pendingRequests - 1);
+          self.lastRequestEnd = Date.now();
+        };
+        try {
+          const p = nativeFetch.apply(window, arguments);
+          p.then(done, done);
+          return p;
+        } catch (e) {
+          done();
+          throw e;
+        }
+      };
+    }
+
+    isBusy() {
+      return this.pendingRequests > 0 || Date.now() - this.lastRequestEnd < this.RECENT_REQUEST_MS;
+    }
+
+    // ============================================
+    // RETURN TO THE CLASS IN USE AFTER A TIMEOUT
+    // ============================================
+    // Logging in always opens the user's own class. If the inactivity logout
+    // happened while they had switched to another class, switch back to it
+    // once they log in again.
+
+    tokenPayload(token) {
+      try {
+        const part = String(token || "").split(".")[1];
+        return JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+      } catch {
+        return null;
+      }
+    }
+
+    rememberClassForResume() {
+      const t = this.tokenPayload(this.getAccessToken());
+      if (!t || !t.user_id || !t.current_class || t.current_class === t.primary_class) {
+        localStorage.removeItem(this.RESUME_KEY);
+        return;
+      }
+      localStorage.setItem(this.RESUME_KEY, JSON.stringify({ user: String(t.user_id), cls: t.current_class, at: Date.now() }));
+    }
+
+    async resumeClassAfterTimeout() {
+      let saved = null;
+      try {
+        saved = JSON.parse(localStorage.getItem(this.RESUME_KEY) || "null");
+      } catch {}
+      if (!saved) return;
+      localStorage.removeItem(this.RESUME_KEY); // once only
+      const t = this.tokenPayload(this.getAccessToken());
+      if (!t || String(t.user_id) !== saved.user || t.current_class === saved.cls) return;
+      if (Date.now() - Number(saved.at || 0) > 12 * 60 * 60 * 1000) return;
+
+      const note = document.createElement("div");
+      note.id = "resumeClassNotice";
+      note.style.cssText =
+        "position:fixed;inset:0;z-index:10001;background:rgba(255,255,255,.85);display:flex;" +
+        "align-items:center;justify-content:center;font:600 16px sans-serif;color:#166534;";
+      note.textContent = "Returning you to the payroll class you were working in...";
+      (document.body || document.documentElement).appendChild(note);
+      try {
+        const res = await fetch("/switch-class", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.getAccessToken()}` },
+          body: JSON.stringify({ targetClass: saved.cls }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token) throw new Error(data.error || "switch failed");
+        localStorage.setItem(this.ACCESS_TOKEN_KEY, data.token);
+        if (data.newClass && data.newClass.id) localStorage.setItem("current_class", data.newClass.id);
+        window.location.reload();
+      } catch (err) {
+        console.warn("Could not return to the previous class:", err.message);
+        note.remove();
       }
     }
 
@@ -56,6 +158,7 @@
     }
 
     resetTimer() {
+      this.busySince = null;
       // Clear existing timers
       if (this.inactivityTimer) clearTimeout(this.inactivityTimer);
       if (this.warningTimer) clearTimeout(this.warningTimer);
@@ -63,9 +166,9 @@
       // Close warning if open
       this.closeWarning();
 
-      // Set warning at 4 minutes
+      // Set warning at 4 minutes (not while work is in progress)
       this.warningTimer = setTimeout(() => {
-        this.showWarning();
+        if (!this.isBusy()) this.showWarning();
       }, this.INACTIVITY_TIMEOUT - this.WARNING_TIME);
 
       // Set timeout at 5 minutes
@@ -146,15 +249,34 @@
     }
 
     async handleTimeout() {
+      // A job is still running: wait for it. After a long job the user gets
+      // a fresh 5 minutes to see the result; after a short background check
+      // the logout goes ahead.
+      if (this.isBusy()) {
+        if (!this.busySince) this.busySince = Date.now();
+        console.log("⏱️ Inactivity time reached, but work is in progress - waiting");
+        this.inactivityTimer = setTimeout(() => this.handleTimeout(), 2000);
+        return;
+      }
+      const waited = this.busySince ? Date.now() - this.busySince : 0;
+      this.busySince = null;
+      if (waited > this.LONG_WAIT_MS) {
+        this.resetTimer();
+        return;
+      }
+
       console.log("⏱️ 5 minutes of inactivity - logging out");
 
       this.closeWarning();
+      this.rememberClassForResume();
+      this._timeoutLogout = true;
 
       // Try to logout via API
       await this.logout();
     }
 
     stopTracking() {
+      this.busySince = null;
       if (this.inactivityTimer) clearTimeout(this.inactivityTimer);
       if (this.warningTimer) clearTimeout(this.warningTimer);
       this.closeWarning();
@@ -222,6 +344,7 @@
         var role = localStorage.getItem("role");
         var cls = localStorage.getItem("class");
         var capabilities = localStorage.getItem("capabilities");
+        var resume = this._timeoutLogout ? localStorage.getItem(this.RESUME_KEY) : null;
 
         localStorage.clear();
         sessionStorage.clear();
@@ -236,6 +359,8 @@
         if (role) localStorage.setItem("role", role);
         if (cls) localStorage.setItem("class", cls);
         if (capabilities) localStorage.setItem("capabilities", capabilities);
+        if (resume) localStorage.setItem(this.RESUME_KEY, resume);
+        this._timeoutLogout = false;
 
         this.stopTracking();
         // Staff-portal users go back to user-dashboard.html (class picker re-opens);
