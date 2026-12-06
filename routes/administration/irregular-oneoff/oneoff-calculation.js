@@ -4,15 +4,79 @@ const pool = require("../../../config/db.js");
 const verifyToken = require("../../../middware/authentication.js");
 
 // ============================================
+// One-off amount rules (as in the original system's calculation)
+// ============================================
+// For each employee and each one-off type (types starting FP are skipped):
+//  - "Required for all?" (one_bpay) = No: only staff who already have that
+//    one-off code in their payments/deductions get it, whatever the function.
+//  - S: the standard amount (one_std).
+//  - R: the amount for the first two characters of the grade level in the
+//    rank table (one_amountNN); no grade level counts as 01.
+//  - I: individual input, entered after calculation, so nothing here.
+//  - Any other function needs a dependent element (one_depend) and is
+//    worked out only for grade level below 22 with one_std 100, or grade
+//    level 2201 with one_std 75:
+//      P: one_std % of the dependent element,
+//      D: the dependent element divided by one_bpay when that is a number
+//         (Yes/No count as 0, so nothing is paid),
+//    then capped at one_maxi when that is above 0.
+//  - Types starting PR or PL are deductions: the amount is negated.
+const num = (v) => {
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+function oneOffAmount(payType, employee, masterAmounts, rankRow) {
+  const type = String(payType.one_type || "");
+  const perc = String(payType.one_perc || "").trim().toUpperCase();
+  const std = num(payType.one_std);
+  const grade = employee.gradelevel == null ? null : String(employee.gradelevel).trim();
+  const own = masterAmounts.get(type);
+
+  if (type.toUpperCase().startsWith("FP")) return { skip: "type" };
+  if (!["I", "S", "R"].includes(perc) && !String(payType.one_depend || "").trim()) {
+    return { error: `Dependent payment type not specified for function ${perc || "(blank)"}` };
+  }
+  if (String(payType.one_bpay || "").trim().toLowerCase() === "no" && own === undefined) {
+    return { skip: "not required" };
+  }
+
+  let amount = 0;
+  if (perc === "S") {
+    amount = std;
+  } else if (perc === "R") {
+    if (!rankRow) return { error: "Rank profile not found" };
+    const prefix = grade ? grade.substring(0, 2).padStart(2, "0") : "01";
+    const key = Object.keys(rankRow).find((k) => k.toLowerCase() === `one_amount${prefix}`);
+    amount = key ? num(rankRow[key]) : 0;
+  } else if (perc === "I") {
+    return { skip: "individual input" };
+  } else {
+    const eligible =
+      grade !== null && ((grade.substring(0, 2) < "22" && std === 100) || (grade === "2201" && std === 75));
+    if (!eligible) return { skip: "grade" };
+    const dependent = masterAmounts.get(String(payType.one_depend).trim());
+    if (dependent === undefined) return { skip: "no dependent" };
+    if (perc === "P") {
+      amount = (std * dependent) / 100;
+    } else if (perc === "D") {
+      const divisor = num(payType.one_bpay);
+      if (divisor !== 0) amount = dependent / divisor;
+    }
+    const maxi = num(payType.one_maxi);
+    if (maxi > 0 && amount > maxi) amount = maxi;
+  }
+
+  if (type.toUpperCase().startsWith("PR") || type.toUpperCase().startsWith("PL")) amount = 0 - amount;
+  return { amount };
+}
+
+// ============================================
 // POST /calculate - Calculate one-off payments
 // ============================================
 router.post("/calculate", verifyToken, async (req, res) => {
   try {
-    const {
-      payrollClass,
-      allMembers = true,
-      specificEmployees = [],
-    } = req.body;
+    const { payrollClass, allMembers = true, specificEmployees = [] } = req.body;
 
     if (!payrollClass) {
       return res.status(400).json({
@@ -23,30 +87,20 @@ router.post("/calculate", verifyToken, async (req, res) => {
 
     const createdby = req.user_fullname || "System";
 
-    console.log("=== CALCULATION START ===");
-    console.log("Payroll Class:", payrollClass);
-    console.log("All Members:", allMembers);
-
-    // Get all active employees FIRST (before clearing)
     let employeeQuery = `
-      SELECT EMPL_ID, gradelevel 
-      FROM hr_employees 
-      WHERE payrollclass = ? 
+      SELECT EMPL_ID, gradelevel
+      FROM hr_employees
+      WHERE payrollclass = ?
         AND (dateleft IS NULL OR dateleft = '' OR dateleft = '0000-00-00')
     `;
-
     const employeeParams = [payrollClass];
-
     if (!allMembers && specificEmployees.length > 0) {
       employeeQuery += " AND EMPL_ID IN (?)";
       employeeParams.push(specificEmployees);
     }
-
     employeeQuery += " ORDER BY EMPL_ID";
 
     const [employees] = await pool.query(employeeQuery, employeeParams);
-    console.log("Found employees:", employees.length);
-
     if (employees.length === 0) {
       return res.status(404).json({
         success: false,
@@ -54,253 +108,86 @@ router.post("/calculate", verifyToken, async (req, res) => {
       });
     }
 
-    // Get all one-off payment types (excluding FP types)
     const [paymentTypes] = await pool.query(
-      `SELECT * FROM py_oneofftype 
-       WHERE LEFT(one_type, 2) != 'FP'
-       ORDER BY one_type`,
-    );
-    console.log("Found payment types:", paymentTypes.length);
-    console.log(
-      "Payment types:",
-      paymentTypes.map((pt) => `${pt.one_type} (${pt.one_perc})`).join(", "),
+      `SELECT * FROM py_oneofftype WHERE LEFT(one_type, 2) != 'FP' ORDER BY one_type`,
     );
 
+    // Everything the rules read, loaded once
+    const [rankRows] = await pool.query("SELECT * FROM py_oneoffrank");
+    const rankByType = new Map();
+    for (const r of rankRows) if (!rankByType.has(r.one_type)) rankByType.set(r.one_type, r);
+
+    const neededTypes = [
+      ...new Set(
+        paymentTypes.flatMap((t) => [t.one_type, t.one_depend]).map((t) => String(t || "").trim()).filter(Boolean),
+      ),
+    ];
+    const masterByEmp = new Map();
+    if (neededTypes.length) {
+      const [masterRows] = await pool.query(
+        `SELECT his_Empno AS emp, his_type AS typ, amtthismth AS amt
+         FROM py_masterpayded WHERE his_type IN (?)`,
+        [neededTypes],
+      );
+      for (const m of masterRows) {
+        const key = String(m.emp).trim().toUpperCase();
+        if (!masterByEmp.has(key)) masterByEmp.set(key, new Map());
+        const forEmp = masterByEmp.get(key);
+        if (!forEmp.has(m.typ)) forEmp.set(m.typ, num(m.amt));
+      }
+    }
+
     let processedCount = 0;
-    let totalCalculations = 0;
     let skippedZero = 0;
     let skippedType = 0;
     const errors = [];
     const sampleResults = [];
+    const rows = [];
+    const noMaster = new Map();
 
-    // Process first 3 employees for detailed logging
-    const employeesToLog = employees.slice(0, 3);
+    for (const employee of employees) {
+      const empId = employee.EMPL_ID;
+      const masterAmounts = masterByEmp.get(String(empId).trim().toUpperCase()) || noMaster;
+      for (const payType of paymentTypes) {
+        const r = oneOffAmount(payType, employee, masterAmounts, rankByType.get(payType.one_type));
+        if (r.error) {
+          errors.push({ employee: empId, paymentType: payType.one_type, error: r.error });
+          continue;
+        }
+        if (r.skip) {
+          skippedType++;
+          continue;
+        }
+        if (r.amount === 0) {
+          skippedZero++;
+          continue;
+        }
+        rows.push([empId, payType.one_type, r.amount, createdby]);
+        if (sampleResults.length < 10) sampleResults.push({ empId, paymentType: payType.one_type, amount: r.amount });
+      }
+      processedCount++;
+    }
 
     await pool.transaction(async (conn) => {
-      // NOW clear py_calculation (after getting employees, like VB does)
       await conn.query("DELETE FROM py_calculation");
-      console.log("Cleared py_calculation table");
-
-      // Process each employee
-      for (const employee of employees) {
-        const empId = employee.EMPL_ID;
-        const gradeLevel = employee.gradelevel || "0101";
-        const gradePrefix = gradeLevel.substring(0, 2);
-
-        const isLogged = employeesToLog.includes(employee);
-        if (isLogged) {
-          console.log(
-            `\n--- Processing ${empId}, Grade: ${gradeLevel}, Prefix: ${gradePrefix} ---`,
-          );
-        }
-
-        // Process each payment type
-        for (const payType of paymentTypes) {
-          let amount = 0;
-
-          try {
-            // TYPE S: Standard amount for all
-            if (payType.one_perc === "S") {
-              amount = parseFloat(payType.one_std) || 0;
-              if (isLogged)
-                console.log(`  ${payType.one_type} (S): Amount = ${amount}`);
-
-              // TYPE R: Rank/Grade based
-            } else if (payType.one_perc === "R") {
-              const [rankData] = await conn.query(
-                "SELECT * FROM py_oneoffrank WHERE one_type = ?",
-                [payType.one_type],
-              );
-
-              if (rankData.length === 0) {
-                if (isLogged)
-                  console.log(`  ${payType.one_type} (R): NO RANK DATA`);
-                errors.push({
-                  employee: empId,
-                  paymentType: payType.one_type,
-                  error: "Rank profile not found",
-                });
-                continue;
-              }
-
-              const columnName = `one_amount${gradePrefix}`;
-              const rawAmount = rankData[0][columnName];
-              amount = parseFloat(rawAmount) || 0;
-
-              if (isLogged) {
-                console.log(
-                  `  ${payType.one_type} (R): Column=${columnName}, Raw=${rawAmount}, Parsed=${amount}`,
-                );
-              }
-
-              // TYPE I: Individual input
-            } else if (payType.one_perc === "I") {
-              const [individual] = await conn.query(
-                "SELECT amtthismth FROM py_calculation WHERE his_empno = ? AND his_type = ?",
-                [empId, payType.one_type],
-              );
-
-              if (individual.length > 0) {
-                amount = parseFloat(individual[0].amtthismth) || 0;
-                if (isLogged)
-                  console.log(
-                    `  ${payType.one_type} (I): Found manual entry = ${amount}`,
-                  );
-              } else {
-                if (isLogged)
-                  console.log(
-                    `  ${payType.one_type} (I): No manual entry, SKIP`,
-                  );
-                skippedType++;
-                continue;
-              }
-
-              // TYPE P: Percentage / TYPE D: Division
-            } else if (payType.one_perc === "P" || payType.one_perc === "D") {
-              if (!payType.one_depend) {
-                errors.push({
-                  employee: empId,
-                  paymentType: payType.one_type,
-                  error: "Dependent payment type not specified",
-                });
-                continue;
-              }
-
-              // VB Logic: If one_bpay = "No" AND employee doesn't have dependent payment in py_masterpayded, skip
-              // This means: "Required for All?" = No → Only calculate for those who have the dependent
-              const [hasDependent] = await conn.query(
-                "SELECT his_type FROM py_masterpayded WHERE his_empno = ? AND his_type = ?",
-                [empId, payType.one_depend],
-              );
-
-              if (payType.one_bpay === "No" && hasDependent.length === 0) {
-                // Employee doesn't have dependent payment, skip this payment type
-                if (isLogged)
-                  console.log(
-                    `  ${payType.one_type} (${payType.one_perc}): one_bpay='No', no dependent, SKIP`,
-                  );
-                continue;
-              }
-
-              // Get dependent payment amount
-              const [dependent] = await conn.query(
-                "SELECT amtthismth FROM py_masterpayded WHERE his_empno = ? AND his_type = ?",
-                [empId, payType.one_depend],
-              );
-
-              if (dependent.length === 0) {
-                // If one_bpay = "Yes" (Required for All), this is an error
-                // If one_bpay = "No", we already skipped above
-                if (isLogged)
-                  console.log(
-                    `  ${payType.one_type} (${payType.one_perc}): Dependent ${payType.one_depend} not found, SKIP`,
-                  );
-                continue;
-              }
-
-              const dependentAmount = parseFloat(dependent[0].amtthismth) || 0;
-
-              if (payType.one_perc === "P") {
-                const percentage = parseFloat(payType.one_std) || 0;
-                amount = (dependentAmount * percentage) / 100;
-
-                // Apply grade restrictions (from VB)
-                const gradePrefixNum = parseInt(gradePrefix);
-                if (gradePrefixNum < 22 && percentage === 100) {
-                  // Allow 100% for grades below 22
-                } else if (gradeLevel === "2201" && percentage === 75) {
-                  // Allow 75% for grade 2201
-                } else if (percentage === 100 && gradePrefixNum >= 22) {
-                  if (isLogged)
-                    console.log(
-                      `  ${payType.one_type} (P): Grade ${gradePrefix} not eligible for 100%, SKIP`,
-                    );
-                  continue;
-                }
-
-                if (payType.one_maxi && amount > parseFloat(payType.one_maxi)) {
-                  amount = parseFloat(payType.one_maxi);
-                }
-              } else if (payType.one_perc === "D") {
-                const divisor = parseFloat(payType.one_bpay) || 1;
-                if (divisor !== 0) {
-                  amount = dependentAmount / divisor;
-                }
-              }
-
-              if (isLogged)
-                console.log(
-                  `  ${payType.one_type} (${payType.one_perc}): Dependent=${dependentAmount}, Amount=${amount}`,
-                );
-            }
-
-            // Make deductions negative
-            if (
-              payType.one_type.startsWith("PR") ||
-              payType.one_type.startsWith("PL")
-            ) {
-              amount = -Math.abs(amount);
-            }
-
-            // Insert into py_calculation (only if amount != 0)
-            if (amount !== 0) {
-              await conn.query(
-                `INSERT INTO py_calculation (his_empno, his_type, amtthismth, createdby, datecreated)
-                 VALUES (?, ?, ?, ?, NOW())
-                 ON DUPLICATE KEY UPDATE amtthismth = VALUES(amtthismth), datecreated = NOW()`,
-                [empId, payType.one_type, amount, createdby],
-              );
-              totalCalculations++;
-
-              if (isLogged) {
-                console.log(`  ✓ INSERTED: ${payType.one_type} = ${amount}`);
-              }
-
-              if (sampleResults.length < 10) {
-                sampleResults.push({
-                  empId,
-                  paymentType: payType.one_type,
-                  amount,
-                });
-              }
-            } else {
-              skippedZero++;
-              if (isLogged) {
-                console.log(`  ✗ SKIPPED (amount = 0): ${payType.one_type}`);
-              }
-            }
-          } catch (error) {
-            errors.push({
-              employee: empId,
-              paymentType: payType.one_type,
-              error: error.message,
-            });
-            if (isLogged) {
-              console.log(`  ✗ ERROR: ${payType.one_type} - ${error.message}`);
-            }
-          }
-        }
-
-        processedCount++;
+      for (let i = 0; i < rows.length; i += 1000) {
+        await conn.query(
+          `INSERT INTO py_calculation (his_empno, his_type, amtthismth, createdby, datecreated) VALUES ?`,
+          [rows.slice(i, i + 1000).map((r) => [...r, new Date()])],
+        );
       }
-
-      // Delete zero amounts (shouldn't be needed but just in case)
-      await conn.query("DELETE FROM py_calculation WHERE amtthismth = 0");
     });
 
-    console.log("\n=== CALCULATION COMPLETE ===");
-    console.log("Employees Processed:", processedCount);
-    console.log("Total Calculations:", totalCalculations);
-    console.log("Skipped (Zero Amount):", skippedZero);
-    console.log("Skipped (Type I):", skippedType);
-    console.log("Errors:", errors.length);
+    console.log(
+      `One-off calculation (class ${payrollClass}): ${processedCount} employees, ${rows.length} amounts, ${errors.length} errors`,
+    );
 
     res.json({
       success: true,
       message: "Calculation completed successfully",
       data: {
         employeesProcessed: processedCount,
-        totalCalculations,
+        totalCalculations: rows.length,
         skippedZero,
         skippedType,
         errorCount: errors.length,
@@ -418,3 +305,4 @@ router.delete("/clear-calculation", verifyToken, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.oneOffAmount = oneOffAmount;
