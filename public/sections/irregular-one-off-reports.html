@@ -81,9 +81,9 @@
         <input type="radio" name="reportType" value="analysis" class="text-blue-600">
         <span class="text-gray-700">Payment Analysis</span>
       </label>
-      <label class="hidden flex items-center space-x-2">
+      <label class="flex items-center space-x-2" title="Bank upload sheet: one line per person, CASH and nothing-to-pay left out (always Excel)">
         <input type="checkbox" id="chkUbaUpload" class="text-blue-600">
-        <span class="text-gray-700">UBA Data Upload</span>
+        <span class="text-gray-700">UBA Bank Upload</span>
       </label>
 
       <label class="flex items-center space-x-2">
@@ -152,6 +152,10 @@
       </label>
 
       <div class="flex gap-2">
+        <button type="button" id="copyHistoryBtn" title="Keep this period's calculated amounts in one-off history"
+          class="px-4 py-2 bg-gray-700 hover:bg-gray-800 text-white rounded shadow">
+          Copy To History
+        </button>
         <button type="button" id="reportCancelBtn"
           class="px-4 py-2 bg-gray-200 hover:bg-gray-300 rounded border border-gray-300">
           Cancel
@@ -372,10 +376,11 @@
       e.preventDefault();
 
       const reportType = document.querySelector('input[name="reportType"]:checked').value;
-      const outputFormat = document.querySelector('input[name="outputFormat"]:checked').value;
+      let outputFormat = document.querySelector('input[name="outputFormat"]:checked').value;
       const payrollClass = payrollClassSelect.value;
       const allClasses = chkAllClasses.checked;
       const ubaUpload = chkUbaUpload.checked;
+      if (ubaUpload) outputFormat = 'excel'; // the upload is a data sheet
       const ippis = chkIppis.checked;
       const copyToHistory = chkCopyToHistory.checked;
 
@@ -447,6 +452,7 @@
           summary: 'Summary'
         };
         previewTitle.textContent = `One-Off Payments — ${reportTypeLabels[reportType] || reportType} Preview`;
+        if (ubaUpload) previewTitle.textContent = 'One-Off Payments — UBA Bank Upload';
 
         if (outputFormat === 'pdf') {
           downloadBtn.textContent = 'Download PDF';
@@ -471,15 +477,42 @@
 
         previewModal.classList.remove('hidden');
 
-        // Copy to history if checked (fire-and-forget)
-        if (copyToHistory) {
-          console.log('Copy to history feature to be implemented');
-        }
 
       } catch (error) {
         console.error('Error generating report:', error);
         loadingIndicator.classList.add('hidden');
         errorMessage.textContent = error.message || 'An error occurred while generating the report';
+        errorModal.classList.remove('hidden');
+      }
+    });
+
+    // Copy to history: keep this period's calculated amounts
+    document.getElementById('copyHistoryBtn').addEventListener('click', async () => {
+      const send = (replace) => auth.fetchWithAuth(`${API_BASE}/copy-to-history`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ replace })
+      });
+      try {
+        loadingTitle.textContent = 'Copying To History';
+        loadingMessage.textContent = 'Saving this period\'s one-off amounts...';
+        loadingIndicator.classList.remove('hidden');
+        let res = await send(false);
+        let data = await res.json();
+        if (res.status === 409) {
+          loadingIndicator.classList.add('hidden');
+          if (!window.confirm(data.message)) return;
+          loadingIndicator.classList.remove('hidden');
+          res = await send(true);
+          data = await res.json();
+        }
+        loadingIndicator.classList.add('hidden');
+        if (!res.ok || !data.success) throw new Error(data.message || 'Copy to history failed');
+        successMessage.textContent = data.message;
+        successModal.classList.remove('hidden');
+      } catch (error) {
+        loadingIndicator.classList.add('hidden');
+        errorMessage.textContent = error.message || 'Copy to history failed';
         errorModal.classList.remove('hidden');
       }
     });

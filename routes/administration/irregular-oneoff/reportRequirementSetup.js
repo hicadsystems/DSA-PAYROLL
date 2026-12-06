@@ -229,4 +229,52 @@ router.delete("/oneofftypes/:one_type", verifyToken, async (req, res) => {
   }
 });
 
+// ============================================
+// Initialise: clear the last one-off exercise before setting up a new one
+// ============================================
+// Clears, for the class the user is logged into, the one-off types, the
+// amounts by rank and the calculated / individually entered amounts.
+// History (py_oneoffhistory) is kept. GET /initialise/status says what
+// would be cleared and whether the current period is in history yet.
+async function initialiseStatus() {
+  const count = async (sql, params = []) => {
+    const [[row]] = await pool.query(sql, params);
+    return Number(row.n) || 0;
+  };
+  const [bt05] = await pool.query("SELECT ord, mth FROM py_stdrate WHERE type = 'BT05' LIMIT 1");
+  const period = bt05.length ? `${bt05[0].ord}${String(parseInt(bt05[0].mth, 10)).padStart(2, "0")}` : null;
+  return {
+    types: await count("SELECT COUNT(*) AS n FROM py_oneofftype"),
+    ranks: await count("SELECT COUNT(*) AS n FROM py_oneoffrank"),
+    calculated: await count("SELECT COUNT(*) AS n FROM py_calculation"),
+    period,
+    inHistory: period ? await count("SELECT COUNT(*) AS n FROM py_oneoffhistory WHERE his_period = ?", [period]) : 0,
+  };
+}
+
+router.get("/initialise/status", verifyToken, async (req, res) => {
+  try {
+    res.json({ success: true, data: await initialiseStatus() });
+  } catch (err) {
+    console.error("Error reading one-off initialise status:", err);
+    res.status(500).json({ success: false, error: "Database error" });
+  }
+});
+
+router.post("/initialise", verifyToken, async (req, res) => {
+  try {
+    const cleared = { types: 0, ranks: 0, calculated: 0 };
+    await pool.transaction(async (conn) => {
+      cleared.calculated = (await conn.query("DELETE FROM py_calculation"))[0].affectedRows;
+      cleared.ranks = (await conn.query("DELETE FROM py_oneoffrank"))[0].affectedRows;
+      cleared.types = (await conn.query("DELETE FROM py_oneofftype"))[0].affectedRows;
+    });
+    console.log(`One-off initialised by ${req.user_fullname || req.user_id}:`, cleared);
+    res.json({ success: true, message: "One-off payments initialised", cleared });
+  } catch (err) {
+    console.error("Error initialising one-off payments:", err);
+    res.status(500).json({ success: false, error: "Database error" });
+  }
+});
+
 module.exports = router;
