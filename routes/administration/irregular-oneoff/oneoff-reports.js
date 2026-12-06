@@ -377,7 +377,6 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
       specificType = null,
       allClasses = false,
       ubaUpload = false,
-      ippis = false,
     } = req.body;
 
     if (!payrollClass && !allClasses) {
@@ -482,7 +481,6 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
         workbook,
         reportData,
         classDescription,
-        ippis,
       );
     } else if (reportType === "analysis") {
       await generateAnalysisGroupedExcel(
@@ -765,7 +763,6 @@ async function generateBankGroupedExcel(
   workbook,
   data,
   classDescription,
-  ippis = false,
 ) {
   const groups = {};
 
