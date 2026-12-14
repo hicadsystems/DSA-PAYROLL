@@ -24,6 +24,8 @@ class ReportService {
   async getPaymentsByBank(filters = {}) {
     const { year, month, bankName, summaryOnly, allClasses, specificClass } =
       filters;
+    // CBN format needs the bank's full name and CBN code on each row
+    const isCbn = filters.cbnFormat === "true" || filters.cbnFormat === true;
 
     // Determine which databases to query
     let databasesToQuery = [];
@@ -134,6 +136,7 @@ class ReportService {
                 tt.Description as title,
                 we.BankACNumber,
                 bnk.branchname as bank_branch_name,
+                ${isCbn ? "bnk.bankname as bank_name, bnk.cbn_code," : ""}
                 ROUND(mc.his_netmth, 2) as total_net
             FROM py_wkemployees we
             CROSS JOIN (SELECT ord, mth FROM py_stdrate WHERE type = 'BT05') sr

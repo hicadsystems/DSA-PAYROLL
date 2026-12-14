@@ -127,9 +127,16 @@
 
     <div class="flex justify-between items-center gap-2 mb-4">
       <!-- Summary Report checkbox -->
-      <div class="flex items-center space-x-2">
-        <input type="checkbox" id="summaryReport" name="summaryReport" class="h-4 w-4">
-        <label for="summaryReport" class="text-sm">Summary Report</label>
+      <div class="flex items-center space-x-6">
+        <div id="summaryReportWrap" class="flex items-center space-x-2">
+          <input type="checkbox" id="summaryReport" name="summaryReport" class="h-4 w-4">
+          <label for="summaryReport" class="text-sm">Summary Report</label>
+        </div>
+        <!-- CBN Format: E-Payment Schedule (PDF) / CBN upload sheet (Excel) -->
+        <div class="flex items-center space-x-2">
+          <input type="checkbox" id="cbnFormat" name="cbnFormat" class="h-4 w-4">
+          <label for="cbnFormat" class="text-sm">CBN Format</label>
+        </div>
       </div>
       <!-- Buttons -->
       <div class="flex space-x-2 pt-2">
@@ -364,7 +371,8 @@
     const format = document.querySelector('input[name="bankFormat"]:checked').value;
     const month = processingMonth.value;
     const year = processingYear.value;
-    const summary = document.getElementById("summaryReport").checked;
+    const cbn = document.getElementById("cbnFormat").checked;
+    const summary = !cbn && document.getElementById("summaryReport").checked;
 
     try {
       const token = localStorage.getItem('token');
@@ -373,6 +381,7 @@
         format, month, year,
         summaryOnly: summary ? 'true' : 'false'
       });
+      if (cbn) params.append('cbnFormat', 'true');
 
       if (specificBankRadio.checked && bankNameSelect.value) {
         params.append('bankName', bankNameSelect.value);
@@ -404,6 +413,7 @@
       window.bankCurrentFormat = format;
       window.bankCurrentMonth = month;
       window.bankCurrentYear = year;
+      window.bankCurrentCbn = cbn;
 
       const iframe = document.getElementById('bankPreviewIframe');
       const dlBtn = document.getElementById('bankDownloadPreviewBtn');
@@ -460,7 +470,7 @@
     const url = window.URL.createObjectURL(window.bankCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `payments_by_bank_${window.bankCurrentMonth}_${window.bankCurrentYear}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = `${window.bankCurrentCbn ? 'cbn_schedule' : 'payments_by_bank'}_${window.bankCurrentMonth}_${window.bankCurrentYear}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -480,7 +490,18 @@
     processingYear.value = new Date().getFullYear();
     allClassesCheck.checked = false;
     toggleSpecificClassSelect();
+    cbnFormatCheck.checked = false;
+    toggleCbnFormat();
   });
+
+  // CBN Format replaces the Summary option: hide it while ticked
+  const cbnFormatCheck = document.getElementById("cbnFormat");
+  function toggleCbnFormat() {
+    const wrap = document.getElementById("summaryReportWrap");
+    if (cbnFormatCheck.checked) document.getElementById("summaryReport").checked = false;
+    wrap.classList.toggle("hidden", cbnFormatCheck.checked);
+  }
+  cbnFormatCheck.addEventListener("change", toggleCbnFormat);
 
   // ── Init ────────────────────────────────────────────────────────
   toggleBankInput();

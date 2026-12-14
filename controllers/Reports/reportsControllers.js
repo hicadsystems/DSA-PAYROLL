@@ -3,6 +3,7 @@ const reportService = require("../../services/Reports/reportServices");
 const payslipGenService = require("../../services/Reports/payslipGenerationService");
 const { GenericExcelExporter } = require("../helpers/excel");
 const companySettings = require("../helpers/companySettings");
+const cbnSchedule = require("./cbnSchedule");
 const ExcelJS = require("exceljs");
 const pool = require("../../config/db");
 //const PDFDocument = require('pdfkit');
@@ -902,7 +903,18 @@ class ReportController extends BaseReportController {
   async generatePaymentsByBank(req, res) {
     try {
       const { format, ...filters } = req.query;
+      const isCbn = filters.cbnFormat === "true" || filters.cbnFormat === true;
+      // CBN format is always built from the detailed rows
+      if (isCbn) filters.summaryOnly = "false";
       const result = await reportService.getPaymentsByBank(filters);
+
+      if (isCbn) {
+        const rows =
+          filters.allClasses === "true" || filters.allClasses === true
+            ? result.data
+            : result;
+        return await cbnSchedule.generate(this, rows, filters, format, res);
+      }
 
       // Check if it's a multi-class result
       const isMultiClass =
