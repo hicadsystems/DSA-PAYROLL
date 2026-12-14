@@ -11,7 +11,10 @@
 //            Bank | CBN Code | Name | Account No | Amount | CR | Narration |
 //            Reference | Value Date
 //            and, where the agency settings ask for it, a closing DR line
-//            debiting the agency's CBN account with the total.
+//            debiting the agency's CBN account with the total, and a second
+//            sheet holding the cover letter.
+// Two cover-letter layouts: "schedule" (E-Payment Schedule, as DIA sends it)
+// and "letter" (DSA's letter to the Branch Controller, Garki).
 // Agency-specific text (address, CBN account, narration...) lives in
 // config/cbn-schedule.js.
 // ============================================================================
@@ -77,14 +80,24 @@ function integerWords(n) {
     .join("");
 }
 
-function amountInWords(amount) {
+function amountInWords(amount, { only = true } = {}) {
   const total = round2(Math.abs(amount));
   const naira = Math.floor(total);
   const kobo = Math.round((total - naira) * 100);
   let w = `${integerWords(naira)} NAIRA`;
   if (kobo) w += `, ${integerWords(kobo)} KOBO`;
-  return `${w} ONLY`;
+  return only ? `${w} ONLY` : w;
 }
+
+// "FIVE HUNDRED AND TWENTY-THREE" -> "Five Hundred and Twenty-Three"
+function titleCase(text) {
+  return text
+    .toLowerCase()
+    .replace(/(^|[\s-])([a-z])/g, (m, sep, ch) => sep + ch.toUpperCase())
+    .replace(/\bAnd\b/g, "and");
+}
+
+const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 
 // ── Rows ──────────────────────────────────────────────────────────────────
 // data is the detailed Payments by Bank result: an array of rows for one
@@ -133,12 +146,16 @@ function fileTag(filters) {
 }
 
 // ── Excel upload sheet ────────────────────────────────────────────────────
+const THIN = { style: "thin" };
+const BOX = { top: THIN, bottom: THIN, left: THIN, right: THIN };
+
 async function sendExcel(rows, filters, res) {
   const valueDate = todayDDMMYYYY();
+  const xl = cbnConfig.excel || {};
   const workbook = new ExcelJS.Workbook();
   workbook.creator = cbnConfig.agencyName;
   workbook.created = new Date();
-  const ws = workbook.addWorksheet("CBN Schedule");
+  const ws = workbook.addWorksheet("CBN Upload");
 
   for (const r of rows) {
     ws.addRow([
@@ -159,7 +176,22 @@ async function sendExcel(rows, filters, res) {
   [28, 16, 40, 16, 18, 6, 26, 22, 12].forEach((w, i) => (ws.getColumn(i + 1).width = w));
   // Codes and account numbers as text so leading zeros stay
   for (const c of [2, 4, 9]) ws.getColumn(c).numFmt = "@";
-  ws.getColumn(5).numFmt = "#,##0.00";
+  ws.getColumn(5).numFmt = xl.amountFormat || "#,##0.00";
+
+  if (xl.fontSize || xl.borders) {
+    ws.eachRow((row) => {
+      for (let c = 1; c <= 9; c++) {
+        const cell = row.getCell(c);
+        if (xl.fontSize) cell.font = { ...(cell.font || {}), name: "Calibri", size: xl.fontSize };
+        if (xl.borders) cell.border = BOX;
+      }
+    });
+    if (xl.fontSize > 11) {
+      [36, 14, 50, 21, 20, 8, 70, 34, 17].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+    }
+  }
+
+  if (xl.letterSheet) addLetterSheet(workbook, rows, filters);
 
   res.setHeader(
     "Content-Type",
@@ -173,16 +205,156 @@ async function sendExcel(rows, filters, res) {
   res.end();
 }
 
-// ── PDF: E-Payment Schedule + beneficiary list ───────────────────────────
-async function sendPdf(controller, rows, filters, res) {
+// Figures shared by the PDF cover and the Excel letter sheet
+function letterFigures(rows, filters) {
   const period = periodText(filters);
+  const purpose = `${cbnConfig.purpose} ${period}`.trim();
   const banks = bankSummary(rows);
   const total = round2(rows.reduce((s, r) => s + r.amount, 0));
-  const purpose = `${cbnConfig.purpose} ${period}`.trim();
+  return { period, purpose, banks, total };
+}
+
+function letterParagraph(total) {
+  const acct = str(cbnConfig.cbnAccountNumber) || "____________";
+  return (
+    `Please credit the account of the underlisted beneficiaries and debit our ` +
+    `${cbnConfig.accountLabel || "Account"} number ${acct} with the total sum of ` +
+    `${titleCase(amountInWords(total, { only: false }))} (\u20A6${money(total)}) Only ` +
+    `as per the details shown below:`
+  );
+}
+
+// Cover letter as an Excel sheet (DSA): per-bank totals, blanks to fill by hand
+function addLetterSheet(workbook, rows, filters) {
+  const { purpose, banks, total } = letterFigures(rows, filters);
+  const theme = str(cbnConfig.theme).replace("#", "").toUpperCase() || "000000";
+  const FONT = "Century Gothic";
+  const ws = workbook.addWorksheet("Cover Letter", {
+    pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+  [9, 30, 16, 24, 46].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+  const f = (size, bold = false, color) => ({ name: FONT, size, bold, ...(color ? { color: { argb: "FF" + color } } : {}) });
+  let r = 1;
+  const line = (text, opts = {}) => {
+    ws.mergeCells(r, 1, r, 5);
+    const c = ws.getCell(r, 1);
+    c.value = text;
+    c.font = opts.font || f(14);
+    c.alignment = { horizontal: opts.align || "left", vertical: "middle", wrapText: !!opts.wrap };
+    if (opts.height) ws.getRow(r).height = opts.height;
+    r++;
+  };
+
+  line(cbnConfig.agencyName, { font: f(22, true, theme), align: "center", height: 32 });
+  for (const a of cbnConfig.addressLines || []) line(a, { font: f(12, true), align: "center" });
+  r++;
+  line("Ref No: ");
+  r++;
+  const branch = cbnConfig.cbnBranchLines || [];
+  branch.forEach((b, i) => {
+    ws.getCell(r, 1).value = b;
+    ws.getCell(r, 1).font = f(14, true);
+    if (i === branch.length - 1) {
+      ws.getCell(r, 5).value = "Date: ";
+      ws.getCell(r, 5).font = f(14);
+    }
+    r++;
+  });
+  r++;
+  line(letterParagraph(total), { wrap: true, height: 92 });
+  r++;
+
+  const head = ["Serial", "Bank", "No. of Beneficiary", "Amount (\u20A6)", "Purpose"];
+  const headRow = ws.getRow(r);
+  head.forEach((h, i) => {
+    const c = headRow.getCell(i + 1);
+    c.value = h;
+    c.font = f(14, true, "FFFFFF");
+    c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF" + theme } };
+    c.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+    c.border = BOX;
+  });
+  headRow.height = 40;
+  r++;
+  const lettersRow = ws.getRow(r);
+  head.forEach((_, i) => {
+    const c = lettersRow.getCell(i + 1);
+    c.value = `(${LETTERS[i]})`;
+    c.font = f(14, true);
+    c.alignment = { horizontal: "center" };
+    c.border = BOX;
+  });
+  r++;
+  banks.forEach((b, i) => {
+    const row = ws.getRow(r++);
+    [i + 1, b.bank, b.items, b.amount, purpose].forEach((v, k) => {
+      const c = row.getCell(k + 1);
+      c.value = v;
+      c.font = f(14);
+      c.border = BOX;
+      c.alignment = {
+        vertical: "middle",
+        wrapText: k === 4,
+        indent: k === 1 || k === 3 || k === 4 ? 1 : 0,
+        horizontal: k === 0 || k === 2 ? "center" : k === 3 ? "right" : "left",
+      };
+    });
+    row.getCell(4).numFmt = "#,##0.00";
+    row.height = 40;
+  });
+  const tot = ws.getRow(r++);
+  ["", "Total", rows.length, total, cbnConfig.debitNarration || ""].forEach((v, k) => {
+    const c = tot.getCell(k + 1);
+    c.value = v;
+    c.font = f(14, true, k === 4 ? undefined : theme);
+    c.border = BOX;
+    c.alignment = {
+      vertical: "middle",
+      indent: k === 1 || k === 3 || k === 4 ? 1 : 0,
+      horizontal: k === 2 ? "center" : k === 3 ? "right" : "left",
+    };
+  });
+  tot.getCell(4).numFmt = "#,##0.00";
+  tot.height = 26;
+  r++;
+
+  line("ALL DUE PROCESS COMPLIED WITH", { font: f(14, true) });
+  r++;
+  const pair = (left, right, bold = false) => {
+    ws.mergeCells(r, 1, r, 3);
+    ws.getCell(r, 1).value = left;
+    ws.getCell(r, 1).font = f(14, bold);
+    ws.mergeCells(r, 4, r, 5);
+    ws.getCell(r, 4).value = right;
+    ws.getCell(r, 4).font = f(14, bold);
+    ws.getRow(r).height = bold ? 22 : 28;
+    r++;
+  };
+  const block = (leftHead, rightHead) => {
+    pair(leftHead, rightHead, true);
+    pair("Name: ", "Name: ");
+    pair("Signature: ____________     Thumb Print", "Signature: ____________     Thumb Print");
+    pair("Date: ", "Date: ");
+    pair("GSM No: ", "GSM No: ");
+    r++;
+  };
+  block("Authorised Signatory:", "Submitted for Confirmation by:");
+  block("Authorised Signatory:", "Confirmed Before Me:");
+}
+
+// ── PDF: E-Payment Schedule + beneficiary list ───────────────────────────
+async function sendPdf(controller, rows, filters, res) {
+  const { period, purpose, banks, total } = letterFigures(rows, filters);
   const valueDate = todayDDMMYYYY();
   const image = await companySettings.getSettingsFromFile("./public/photos/logo.png");
 
+  const isLetter = cbnConfig.letterStyle === "letter";
   const templateData = {
+    theme: str(cbnConfig.theme) || "#000000",
+    isLetter,
+    letterParagraph: isLetter ? letterParagraph(total) : "",
+    debitNarrationTitle: cbnConfig.debitNarration || "",
+    letters: ["a", "b", "c", "d", "e"],
     logoDataUrl: image.logoDataUrl || "",
     agencyName: cbnConfig.agencyName,
     addressLines: cbnConfig.addressLines,

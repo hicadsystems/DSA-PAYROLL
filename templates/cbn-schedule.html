@@ -11,25 +11,29 @@
     /* ── Cover ─────────────────────────────────────────── */
     .letterhead { text-align: center; margin-bottom: 6mm; }
     .letterhead img { height: 22mm; margin-bottom: 2mm; }
-    .letterhead .agency { font-size: 13pt; font-weight: bold; text-transform: uppercase; }
+    .letterhead .agency { font-size: 14pt; font-weight: bold; text-transform: uppercase; color: {{theme}}; }
     .letterhead .line { font-size: 10pt; font-weight: bold; text-transform: uppercase; }
-    .letterhead .title { font-size: 12pt; font-weight: bold; text-decoration: underline; margin-top: 2mm; }
+    .letterhead .title { font-size: 12pt; font-weight: bold; text-decoration: underline; margin-top: 2mm; color: {{theme}}; }
+    .letterhead { border-bottom: 2px solid {{theme}}; padding-bottom: 3mm; }
 
     .addr-row { display: table; width: 100%; margin-bottom: 5mm; }
     .addr-row > div { display: table-cell; vertical-align: top; width: 50%; }
     .addr-row .to div { line-height: 1.5; }
-    .addr-row .ref { text-align: left; padding-left: 20mm; }
-    .addr-row .ref div { line-height: 2; }
+    .addr-row .ref { text-align: left; padding-left: 10mm; }
+    .addr-row .ref div { line-height: 2; white-space: nowrap; }
+    .addr-row .ref .blank { min-width: 40mm; }
     .blank { display: inline-block; border-bottom: 1px solid #000; min-width: 45mm; }
 
     .intro { margin-bottom: 4mm; line-height: 1.5; }
 
     table { width: 100%; border-collapse: collapse; }
     th, td { border: 1px solid #000; padding: 1.6mm 2mm; }
-    th { background: #e5e7eb; font-size: 9pt; text-transform: uppercase; }
+    th { background: {{theme}}; color: #fff; font-size: 9pt; text-transform: uppercase; border-color: {{theme}}; }
+    tr.letters td { text-align: center; font-weight: bold; font-size: 8.5pt; }
+    tbody tr:nth-child(even) td { background: {{theme}}0d; }
     td.c { text-align: center; }
     td.r { text-align: right; white-space: nowrap; }
-    tr.total td { font-weight: bold; background: #f3f4f6; }
+    tr.total td { font-weight: bold; background: {{theme}}1f !important; color: {{theme}}; }
     tr { page-break-inside: avoid; }
     thead { display: table-header-group; }
 
@@ -39,17 +43,20 @@
 
     .signs { display: table; width: 100%; margin-top: 2mm; }
     .signs > div { display: table-cell; width: 50%; vertical-align: top; padding-right: 8mm; }
-    .signs .head { font-weight: bold; text-decoration: underline; margin-bottom: 2mm; }
+    .signs .head { font-weight: bold; text-decoration: underline; margin-bottom: 2mm; color: {{theme}}; }
     .signs .f { line-height: 2.4; }
     .signs .f .blank { min-width: 55mm; }
 
     .confirm { display: table; width: 100%; margin-top: 8mm; }
     .confirm > div { display: table-cell; width: 50%; vertical-align: top; padding-right: 8mm; }
-    .confirm .box { border: 1px solid #000; padding: 3mm; }
+    .confirm .box { border: 1.5px solid {{theme}}; padding: 3mm; }
+    .due { color: {{theme}}; }
+    .para { line-height: 1.7; margin-bottom: 4mm; text-align: justify; }
+    .refline { margin: 3mm 0; }
 
     /* ── Beneficiary list ──────────────────────────────── */
     .list-head { text-align: center; margin-bottom: 3mm; }
-    .list-head .agency { font-weight: bold; font-size: 11pt; text-transform: uppercase; }
+    .list-head .agency { font-weight: bold; font-size: 11pt; text-transform: uppercase; color: {{theme}}; }
     .list-head .sub { font-weight: bold; font-size: 10pt; }
     table.list { font-size: 7.5pt; }
     table.list th { font-size: 7pt; padding: 1.2mm 1mm; }
@@ -58,6 +65,94 @@
 </head>
 <body>
 
+{{#if isLetter}}
+  <!-- ================= COVER LETTER (letter style, DSA) ================= -->
+  <div class="letterhead">
+    {{#if logoDataUrl}}<img src="{{{logoDataUrl}}}" alt="">{{/if}}
+    <div class="agency">{{agencyName}}</div>
+    {{#each addressLines}}<div class="line">{{this}}</div>{{/each}}
+  </div>
+
+  <div class="refline">Ref No: <span class="blank" style="min-width: 70mm;"></span></div>
+
+  <div class="addr-row">
+    <div class="to">
+      {{#each cbnBranchLines}}<div><b>{{this}}</b></div>{{/each}}
+    </div>
+    <div class="ref" style="vertical-align: bottom;">
+      <div>Date: <span class="blank"></span></div>
+    </div>
+  </div>
+
+  <div class="para">{{letterParagraph}}</div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 9%;">Serial</th>
+        <th style="width: 28%;">Bank</th>
+        <th style="width: 14%;">No. of Beneficiary</th>
+        <th style="width: 20%;">Amount (&#8358;)</th>
+        <th>Purpose</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="letters">{{#each letters}}<td>({{this}})</td>{{/each}}</tr>
+      {{#each banks}}
+      <tr>
+        <td class="c">{{sn}}</td>
+        <td>{{bank}}</td>
+        <td class="c">{{items}}</td>
+        <td class="r">{{amount}}</td>
+        <td>{{purpose}}</td>
+      </tr>
+      {{/each}}
+      <tr class="total">
+        <td></td>
+        <td>Total</td>
+        <td class="c">{{totalItems}}</td>
+        <td class="r">{{totalAmount}}</td>
+        <td>{{debitNarrationTitle}}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="due">ALL DUE PROCESS COMPLIED WITH</div>
+
+  <div class="signs">
+    <div>
+      <div class="head">Authorised Signatory:</div>
+      <div class="f">Name: <span class="blank"></span></div>
+      <div class="f">Signature: <span class="blank" style="min-width: 30mm;"></span> Thumb Print</div>
+      <div class="f">Date: <span class="blank"></span></div>
+      <div class="f">GSM No: <span class="blank"></span></div>
+    </div>
+    <div>
+      <div class="head">Submitted for Confirmation by:</div>
+      <div class="f">Name: <span class="blank"></span></div>
+      <div class="f">Signature: <span class="blank" style="min-width: 30mm;"></span> Thumb Print</div>
+      <div class="f">Date: <span class="blank"></span></div>
+      <div class="f">GSM No: <span class="blank"></span></div>
+    </div>
+  </div>
+  <div class="signs" style="margin-top: 5mm;">
+    <div>
+      <div class="head">Authorised Signatory:</div>
+      <div class="f">Name: <span class="blank"></span></div>
+      <div class="f">Signature: <span class="blank" style="min-width: 30mm;"></span> Thumb Print</div>
+      <div class="f">Date: <span class="blank"></span></div>
+      <div class="f">GSM No: <span class="blank"></span></div>
+    </div>
+    <div>
+      <div class="head">Confirmed Before Me:</div>
+      <div class="f">Name: <span class="blank"></span></div>
+      <div class="f">Signature: <span class="blank" style="min-width: 30mm;"></span> Thumb Print</div>
+      <div class="f">Date: <span class="blank"></span></div>
+      <div class="f">GSM No: <span class="blank"></span></div>
+    </div>
+  </div>
+
+{{else}}
   <!-- ================= E-PAYMENT SCHEDULE (cover) ================= -->
   <div class="letterhead">
     {{#if logoDataUrl}}<img src="{{{logoDataUrl}}}" alt="">{{/if}}
@@ -150,6 +245,8 @@
       </div>
     </div>
   </div>
+
+{{/if}}
 
   <!-- ================= BENEFICIARY LIST ================= -->
   <div class="page-break"></div>
