@@ -55,7 +55,7 @@ router.get("/active/all", verifyToken, async (req, res) => {
       LEFT JOIN py_elementtype et ON et.PaymentType = p.type
       WHERE (
         p.amtad IS NULL 
-        OR (p.amtad REGEXP '^-?[0-9]+(\\.[0-9]+)?$' AND p.amtad <= 0)
+        OR (p.amtad REGEXP '^-{0,1}[0-9]+(\\.[0-9]+){0,1}$' AND p.amtad <= 0)
       )
       ${whereClause}
     `;
@@ -91,7 +91,7 @@ router.get("/active/all", verifyToken, async (req, res) => {
       WHERE 
         (
           p.amtad IS NULL 
-          OR (p.amtad REGEXP '^-?[0-9]+(\\.[0-9]+)?$' AND p.amtad <= 0)
+          OR (p.amtad REGEXP '^-{0,1}[0-9]+(\\.[0-9]+){0,1}$' AND p.amtad <= 0)
         )
       ${whereClause}
       ORDER BY p.Empl_id, p.type
@@ -160,7 +160,7 @@ router.get("/report-all", verifyToken, async (req, res) => {
       WHERE 
         (
           p.amtad IS NULL 
-          OR (p.amtad REGEXP '^-?[0-9]+(\\.[0-9]+)?$' AND p.amtad <= 0)
+          OR (p.amtad REGEXP '^-{0,1}[0-9]+(\\.[0-9]+){0,1}$' AND p.amtad <= 0)
         )
       ORDER BY p.Empl_id, p.type;
     `;
@@ -370,7 +370,7 @@ router.get("/:emplId", verifyToken, async (req, res) => {
       WHERE p.Empl_id = ?
        AND (
           p.amtad IS NULL 
-          OR (p.amtad REGEXP '^-?[0-9]+(\\.[0-9]+)?$' AND p.amtad <= 0)
+          OR (p.amtad REGEXP '^-{0,1}[0-9]+(\\.[0-9]+){0,1}$' AND p.amtad <= 0)
         )
     `;
 
