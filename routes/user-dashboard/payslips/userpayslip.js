@@ -13,6 +13,7 @@ const express = require("express");
 const router = express.Router();
 const verifyToken = require("../../../middware/authentication");
 const engine = require("./payslip.engine");
+const exportFilename = require("../../../controllers/helpers/exportFilename");
 
 // Shared by /generate and /pdf: the signed-in person's own payslip.
 async function buildOwnPayslip(userId, body) {
@@ -84,9 +85,16 @@ router.post("/pdf", verifyToken, async (req, res) => {
   try {
     const { emp, year, month } = await buildOwnPayslip(req.user_id, req.body);
     const pdf = await engine.renderPdf([emp], { priority: "high" });
-    const name = engine.payslipFileName(emp, engine.monthName(month), year);
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
+    exportFilename.setDownloadHeaders(
+      res,
+      await exportFilename.forRequest(req, {
+        report: "payslip",
+        payrollClass: "",
+        filters: { SvcNo: emp.employee_id || emp.numb },
+        period: { year, month },
+        ext: "pdf",
+      }),
+    );
     res.setHeader("Cache-Control", "no-store");
     return res.send(Buffer.from(pdf));
   } catch (err) {

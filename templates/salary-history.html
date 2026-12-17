@@ -29,7 +29,7 @@
         left: 0;
         width: 100%;
         height: 100%;
-        background-image: url("{{{logoDataUrl}}}");
+        background-image: url("{{{@root.logoDataUrl}}}");
         background-size: auto 80%;
         background-repeat: no-repeat;
         background-position: center center;
@@ -281,8 +281,8 @@
       <div class="header-wrapper">
         <div class="className">{{this.payclass_name}}</div>
         <div class="header">
-          <h1>DEFENCE SPACE ADMINISTRATION</h1>
-          <h2>OBASANJO SPACE CENTRE, ABUJA</h2>
+          <h1>{{@root.companyName}}</h1>
+          <h2>{{@root.companyAddress}}</h2>
         </div>
       </div>
 

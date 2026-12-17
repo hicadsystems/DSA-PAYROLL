@@ -40,6 +40,25 @@ function runtimeHelpers(code) {
 const Handlebars = require("handlebars");
 const fs = require("fs");
 const path = require("path");
+const companySettings = require("../helpers/companySettings");
+
+// Every report template gets the Company Profile values (name, address, logo)
+// as {{@root.companyName}}, {{@root.companyAddress}}, {{{@root.logoDataUrl}}}.
+// Values the caller passes win, so a report can still override them.
+async function withCompany(templateData) {
+  let company = {};
+  try {
+    company = await companySettings.getTemplateFields();
+  } catch (e) {
+    console.error("Company profile unavailable for PDF:", e.message);
+  }
+  const data = { ...company, ...(templateData || {}) };
+  // A blank value from the caller must not blank the header.
+  for (const k of ["companyName", "companyAddress", "logoDataUrl"]) {
+    if (!data[k] && company[k]) data[k] = company[k];
+  }
+  return data;
+}
 
 class BaseReportController {
   constructor() {
@@ -229,6 +248,7 @@ class BaseReportController {
     }
 
     const templateContent = fs.readFileSync(templatePath, "utf8");
+    templateData = await withCompany(templateData);
 
     if (this.jsreportReady) {
       try {
@@ -311,6 +331,8 @@ class BaseReportController {
     console.log(
       `📦 Starting batched PDF: ${allData.length} employees, batch ${batchSize}, pool ${require("../../lib/chromiumPdfGenerator").constructor.name || "ChromiumPDFGenerator"}`,
     );
+
+    extraTemplateData = await withCompany(extraTemplateData);
 
     // ── Split data into batches ───────────────────────────────────────────────
     const batches = [];

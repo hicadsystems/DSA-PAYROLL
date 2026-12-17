@@ -7,6 +7,7 @@ const csv = require("csv-parse");
 const fs = require("fs").promises;
 const pool = require("../../config/db");
 const verifyToken = require("../../middware/authentication");
+const exportFilename = require("../../controllers/helpers/exportFilename");
 const router = express.Router();
 
 /**
@@ -862,10 +863,13 @@ router.post("/export/:period", verifyToken, async (req, res) => {
 
       const csv = [headers, ...rows].join("\n");
 
-      res.setHeader("Content-Type", "text/csv");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="payroll_${period}.csv"`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await exportFilename.forRequest(req, {
+          report: "ippis_payroll",
+          period,
+          ext: "csv",
+        }),
       );
       res.send(csv);
     } else {

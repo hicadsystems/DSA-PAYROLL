@@ -1223,7 +1223,7 @@ function showAlert(message, type = 'error') {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${reportType}_report.${format === 'excel' ? 'xlsx' : 'pdf'}`;
+      a.download = ExportFilename.fromResponse(response, { report: `${reportType}_report`, ext: format === 'excel' ? 'xlsx' : 'pdf' });
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

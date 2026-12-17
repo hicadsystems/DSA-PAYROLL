@@ -509,7 +509,7 @@
 
         const a = document.createElement('a');
         a.href = url;
-        a.download = `separated_personnel_report_${new Date().toISOString().split('T')[0]}.${exportFormat === 'excel' ? 'xlsx' : 'pdf'}`;
+        a.download = ExportFilename.fromResponse(response, { report: 'separated_personnel', ext: exportFormat === 'excel' ? 'xlsx' : 'pdf' });
         document.body.appendChild(a);
         a.click();
         window.URL.revokeObjectURL(url);

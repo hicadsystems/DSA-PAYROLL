@@ -857,7 +857,7 @@
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `payroll_${period}.csv`;
+        a.download = ExportFilename.fromResponse(response, { report: 'ippis_payroll', ext: 'csv' });
         document.body.appendChild(a);
         a.click();
         a.remove();

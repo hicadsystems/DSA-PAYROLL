@@ -238,6 +238,7 @@
       window.summaryCurrentFormat = format;
       window.summaryCurrentMonth = summaryMonth.value;
       window.summaryCurrentYear = summaryYear.value;
+      window.summaryCurrentFilename = ExportFilename.fromResponse(response, { report: 'salary_summary', period: { year: window.summaryCurrentYear, month: window.summaryCurrentMonth }, ext: (window.summaryCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('summaryPreviewIframe');
       const dlBtn = document.getElementById('summaryDownloadPreviewBtn');
@@ -292,7 +293,7 @@
     const url = window.URL.createObjectURL(window.summaryCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `salary_summary_${window.summaryCurrentYear}_${window.summaryCurrentMonth}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.summaryCurrentFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();

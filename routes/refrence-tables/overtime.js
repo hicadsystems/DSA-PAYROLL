@@ -1,6 +1,7 @@
 const express = require('express');
 const pool = require('../../config/db'); // mysql2 pool
 const verifyToken = require('../../middware/authentication');
+const companySettings = require('../../controllers/helpers/companySettings');
 const router = express.Router();
 
 /* ============================================
@@ -146,6 +147,7 @@ router.post('/status', verifyToken, async (req, res) => {
     data.createdby = req.user_fullname || "Admin User";
 
     await pool.query("INSERT INTO py_stdrate SET ?", data);
+    await companySettings.syncProcessPeriod(data.ord, data.mth);
     res.status(201).json({ message: "Payroll status (BT05) created successfully" });
   } catch (err) {
     console.error("Error creating status:", err);
@@ -243,6 +245,7 @@ router.put('/status/monthend', verifyToken, async (req, res) => {
       "UPDATE py_stdrate SET mth = ?, pmth = ?, sun = 0, createdby = ? WHERE type = 'BT05'",
       [newMth, newPmth, req.user_fullname || "System MonthEnd"]
     );
+    await companySettings.syncProcessPeriod(current.ord, newMth);
 
     res.json({
       message: "Month End processed → moved to new period & reset to Data Entry",

@@ -288,6 +288,7 @@
       window.nhfCurrentFormat = format;
       window.nhfCurrentMonth = nhfMonth.value;
       window.nhfCurrentYear = nhfYear.value;
+      window.nhfCurrentFilename = ExportFilename.fromResponse(response, { report: 'nhf_report', period: { year: window.nhfCurrentYear, month: window.nhfCurrentMonth }, ext: (window.nhfCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('nhfPreviewIframe');
       const dlBtn = document.getElementById('nhfDownloadPreviewBtn');
@@ -343,7 +344,7 @@
     const url = window.URL.createObjectURL(window.nhfCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `nhf_report_${window.nhfCurrentYear}_${window.nhfCurrentMonth}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.nhfCurrentFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();

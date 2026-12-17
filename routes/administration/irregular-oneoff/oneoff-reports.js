@@ -5,6 +5,8 @@ const verifyToken = require("../../../middware/authentication.js");
 const ExcelJS = require("exceljs");
 const chromiumPdfGenerator = require("../../../lib/chromiumPdfGenerator");
 const path = require("path");
+const companySettings = require("../../../controllers/helpers/companySettings");
+const exportFilename = require("../../../controllers/helpers/exportFilename");
 
 // Batch processing size
 const BATCH_SIZE = 100;
@@ -44,7 +46,6 @@ async function getPayrollPeriod() {
 // database); staff and banks are shared. One class reads the database the
 // user is logged into; "All Classes" reads every class's database in turn,
 // as the original system did.
-const ORG_NAME = "DEFENCE Space Administration";
 const qid = (name) => "`" + String(name).replace(/`/g, "``") + "`";
 
 async function classSources(payrollClass, allClasses) {
@@ -127,7 +128,7 @@ async function getSummaryRows(payrollClass, allClasses = false) {
 // One credit per employee (all their one-off amounts added up). As in the
 // original system, cash payees (bank name starting CASH) and nothing-to-pay
 // lines are left out; so are staff whose amounts add up to less than zero.
-function buildUbaWorkbook(rows, period) {
+function buildUbaWorkbook(rows, period, orgName = "") {
   const perEmp = new Map();
   for (const r of rows) {
     const k = `${r.payrollclass}|${r.empno}`;
@@ -139,7 +140,7 @@ function buildUbaWorkbook(rows, period) {
     .filter((r) => r.net > 0 && !String(r.bankname || "").trim().toUpperCase().startsWith("CASH"));
 
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = ORG_NAME;
+  workbook.creator = orgName;
   workbook.created = new Date();
   const ws = workbook.addWorksheet("UBA Upload");
   const headers = [
@@ -401,24 +402,30 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
     if (allClasses) classDescription = "ALL CLASSES";
 
     const workStation = req.user_fullname || req.user_email || req.user_id;
+    const company = await companySettings.getProfile();
+    const period = await getPayrollPeriod();
 
     // UBA bank upload: a data sheet for the bank, whatever report is chosen
     if (ubaUpload) {
-      const period = await getPayrollPeriod();
-      const { workbook, count } = buildUbaWorkbook(await getReportRows({ payrollClass, allClasses }), period);
+      const { workbook, count } = buildUbaWorkbook(
+        await getReportRows({ payrollClass, allClasses }),
+        period,
+        company.name,
+      );
       if (!count) {
         return res.status(404).json({
           success: false,
           message: "Nobody to pay by bank: no one-off amounts above zero outside CASH.",
         });
       }
-      res.setHeader(
-        "Content-Type",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      );
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename=oneoff_uba_upload_${Date.now()}.xlsx`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await exportFilename.forRequest(req, {
+          report: "oneoff_uba_upload",
+          payrollClass: classDescription,
+          period: { year: period.year, month: period.month },
+          ext: "xlsx",
+        }),
       );
       await workbook.xlsx.write(res);
       res.end();
@@ -428,18 +435,19 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
     // Handle summary report differently
     if (reportType === "summary") {
       const workbook = new ExcelJS.Workbook();
-      workbook.creator = "DEFENCE Space Administration";
+      workbook.creator = company.name;
       workbook.created = new Date();
 
       await generateSummaryExcel(workbook, payrollClass, classDescription, allClasses);
 
-      res.setHeader(
-        "Content-Type",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      );
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename=oneoff_summary_${Date.now()}.xlsx`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await exportFilename.forRequest(req, {
+          report: "oneoff_summary",
+          payrollClass: classDescription,
+          period: { year: period.year, month: period.month },
+          ext: "xlsx",
+        }),
       );
       await workbook.xlsx.write(res);
       res.end();
@@ -473,7 +481,7 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
 
     // Generate Excel
     const workbook = new ExcelJS.Workbook();
-    workbook.creator = "DEFENCE Space Administration";
+    workbook.creator = company.name;
     workbook.created = new Date();
 
     if (reportType === "bank") {
@@ -497,13 +505,15 @@ router.post("/generate-excel-report", verifyToken, async (req, res) => {
       );
     }
 
-    res.setHeader(
-      "Content-Type",
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    );
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename=oneoff_${reportType}_${Date.now()}.xlsx`,
+    exportFilename.setDownloadHeaders(
+      res,
+      await exportFilename.forRequest(req, {
+        report: `oneoff_${reportType}`,
+        payrollClass: classDescription,
+        filters: { Type: specificType },
+        period: { year: period.year, month: period.month },
+        ext: "xlsx",
+      }),
     );
     await workbook.xlsx.write(res);
     res.end();
@@ -580,10 +590,14 @@ router.post("/generate-pdf-report", verifyToken, async (req, res) => {
         });
       }
 
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename=oneoff_summary_${Date.now()}.pdf`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await exportFilename.forRequest(req, {
+          report: "oneoff_summary",
+          payrollClass: classDescription,
+          period: { year: period.year, month: period.month },
+          ext: "pdf",
+        }),
       );
       res.send(pdfBuffer);
       return;
@@ -721,6 +735,7 @@ router.post("/generate-pdf-report", verifyToken, async (req, res) => {
       period,
       specificTypeLabel,
       _isProd,
+      await companySettings.getProfile(),
     );
 
     // Shared Chromium, through the app-wide PDF gate (lib/pdfGate.js)
@@ -740,10 +755,15 @@ router.post("/generate-pdf-report", verifyToken, async (req, res) => {
       { timeout: 120000 },
     );
 
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename=oneoff_${reportType}_${Date.now()}.pdf`,
+    exportFilename.setDownloadHeaders(
+      res,
+      await exportFilename.forRequest(req, {
+        report: `oneoff_${reportType}`,
+        payrollClass: classDescription,
+        filters: { Type: specificType },
+        period: { year: period.year, month: period.month },
+        ext: "pdf",
+      }),
     );
     res.send(pdfBuffer);
   } catch (err) {
@@ -781,6 +801,7 @@ async function generateBankGroupedExcel(
   });
 
   const sheetNames = new Map();
+  const company = await companySettings.getProfile();
 
   Object.values(groups).forEach((group) => {
     const employeeMap = {};
@@ -819,7 +840,7 @@ async function generateBankGroupedExcel(
     const worksheet = workbook.addWorksheet(finalSheetName);
 
     worksheet.mergeCells("A1:F1");
-    worksheet.getCell("A1").value = "DEFENCE SPACE ADMINISTRATION";
+    worksheet.getCell("A1").value = company.name;
     worksheet.getCell("A1").font = { bold: true, size: 14 };
     worksheet.getCell("A1").alignment = { horizontal: "center" };
 
@@ -914,6 +935,8 @@ async function generateAnalysisGroupedExcel(workbook, data, classDescription) {
     groups[row.one_type].records.push(row);
   });
 
+  const company = await companySettings.getProfile();
+
   Object.values(groups).forEach((group) => {
     const sheetName = `${group.one_type} - ${group.one_desc || ""}`.substring(
       0,
@@ -926,7 +949,7 @@ async function generateAnalysisGroupedExcel(workbook, data, classDescription) {
     );
 
     worksheet.mergeCells("A1:D1");
-    worksheet.getCell("A1").value = "DEFENCE SPACE ADMINISTRATION";
+    worksheet.getCell("A1").value = company.name;
     worksheet.getCell("A1").font = { bold: true, size: 14 };
     worksheet.getCell("A1").alignment = { horizontal: "center" };
 
@@ -1024,6 +1047,7 @@ async function generateRemittanceExcel(
   });
 
   const sheetNames = new Map();
+  const company = await companySettings.getProfile();
 
   Object.values(bankGroupMap).forEach((group) => {
     const aggregatedData = Object.values(group.employeeMap);
@@ -1046,7 +1070,7 @@ async function generateRemittanceExcel(
     const worksheet = workbook.addWorksheet(finalSheetName);
 
     worksheet.mergeCells("A1:E1");
-    worksheet.getCell("A1").value = "DEFENCE SPACE ADMINISTRATION";
+    worksheet.getCell("A1").value = company.name;
     worksheet.getCell("A1").font = { bold: true, size: 14 };
     worksheet.getCell("A1").alignment = { horizontal: "center" };
 
@@ -1128,11 +1152,12 @@ async function generateRemittanceExcel(
 // ============================================
 async function generateSummaryExcel(workbook, payrollClass, classDescription, allClasses = false) {
   const summaryData = await getSummaryRows(payrollClass, allClasses);
+  const company = await companySettings.getProfile();
 
   const worksheet = workbook.addWorksheet("Summary");
 
   worksheet.mergeCells("A1:D1");
-  worksheet.getCell("A1").value = "DEFENCE SPACE ADMINISTRATION";
+  worksheet.getCell("A1").value = company.name;
   worksheet.getCell("A1").font = { bold: true, size: 14 };
   worksheet.getCell("A1").alignment = { horizontal: "center" };
 
@@ -1217,21 +1242,18 @@ async function generateSummaryExcel(workbook, payrollClass, classDescription, al
 // ============================================
 // Helper: Load logo as base64
 // ============================================
-function getLogoDataUrl() {
-  try {
-    const fs = require("fs");
-    const path = require("path");
-    const logoPath = path.join(__dirname, "../../../public/photos/logo.png");
-
-    if (fs.existsSync(logoPath)) {
-      console.log("✅ Logo file found!");
-      const logoBase64 = fs.readFileSync(logoPath).toString("base64");
-      return `data:image/png;base64,${logoBase64}`;
-    }
-  } catch (err) {
-    console.error("❌ Error loading logo:", err.message);
-  }
+function getLogoDataUrl(company) {
+  if (company && company.logo) return company.logo;
   return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+}
+
+// Company name/address text for the HTML headers
+function escapeHtml(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 // ============================================
@@ -1244,6 +1266,7 @@ function generatePDFHTML(
   period,
   specificTypeLabel = null,
   isProduction = false,
+  company = null,
 ) {
   const now = new Date();
   const formatDate = (date) =>
@@ -1258,7 +1281,8 @@ function generatePDFHTML(
       minute: "2-digit",
     });
 
-  const logoDataUrl = getLogoDataUrl();
+  company = company || companySettings.getProfileSync();
+  const logoDataUrl = getLogoDataUrl(company);
 
   let contentHTML = "";
 
@@ -1461,8 +1485,8 @@ function generatePDFHTML(
       <div class="header-wrapper">
         <div class="className">${classDescription}</div>
         <div class="header">
-          <h1>DEFENCE SPACE ADMINISTRATION</h1>
-          <h2>OBASANJO SPACE CENTRE, ABUJA</h2>
+          <h1>${escapeHtml(company.name)}</h1>
+          <h2>${escapeHtml(company.address)}</h2>
         </div>
       </div>
 
@@ -1508,7 +1532,8 @@ async function generateSummaryPDFHTML(
     0,
   );
   const now = new Date();
-  const logoDataUrl = getLogoDataUrl();
+  const company = await companySettings.getProfile();
+  const logoDataUrl = getLogoDataUrl(company);
 
   return `
     <!DOCTYPE html>
@@ -1571,8 +1596,8 @@ async function generateSummaryPDFHTML(
       <div class="header-wrapper">
         <div class="className">${classDescription}</div>
         <div class="header">
-          <h1>DEFENCE SPACE ADMINISTRATION</h1>
-          <h2>OBASANJO SPACE CENTRE, ABUJA</h2>
+          <h1>${escapeHtml(company.name)}</h1>
+          <h2>${escapeHtml(company.address)}</h2>
         </div>
       </div>
 

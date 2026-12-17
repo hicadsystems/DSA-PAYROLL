@@ -8,6 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const pool = require("../../config/db"); // mysql2 pool
 const verifyToken = require("../../middware/authentication");
+const exportFilename = require("../../controllers/helpers/exportFilename");
 
 // Configure multer for file uploads
 const upload = multer({
@@ -321,10 +322,9 @@ class BatchUploadController {
       ),
     ].join("\n");
 
-    res.setHeader("Content-Type", "text/csv");
-    res.setHeader(
-      "Content-Disposition",
-      'attachment; filename="salary_scale_sample.csv"',
+    exportFilename.setDownloadHeaders(
+      res,
+      exportFilename.build({ report: "salary_scale_template", ext: "csv" }),
     );
     res.send(csvContent);
   }

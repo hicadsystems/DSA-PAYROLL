@@ -8,6 +8,8 @@ const fs = require("fs");
 const path = require("path");
 const pool = require("../../config/db"); // mysql2 pool
 const verifyToken = require("../../middware/authentication");
+const companySettings = require("../../controllers/helpers/companySettings");
+const exportFilename = require("../../controllers/helpers/exportFilename");
 
 // Configure multer for file uploads
 const storage = multer.diskStorage({
@@ -330,7 +332,8 @@ router.get("/batch-template", verifyToken, async (req, res) => {
     // Row 1 — Main header
     worksheet.mergeCells("A1:D1");
     const mainHeader = worksheet.getCell("A1");
-    mainHeader.value = "DEFENCE SPACE ADMINISTRATION";
+    const company = await companySettings.getProfile();
+    mainHeader.value = company.name;
     mainHeader.font = {
       name: "Arial",
       size: 13,
@@ -351,7 +354,7 @@ router.get("/batch-template", verifyToken, async (req, res) => {
     // Row 2 — Sub header
     worksheet.mergeCells("A2:D2");
     const subHeader = worksheet.getCell("A2");
-    subHeader.value = "OBASANJO SPACE CENTRE, ABUJA";
+    subHeader.value = company.address;
     subHeader.font = {
       name: "Arial",
       size: 11,
@@ -486,13 +489,9 @@ router.get("/batch-template", verifyToken, async (req, res) => {
 
     // Send file
     const buffer = await workbook.xlsx.writeBuffer();
-    res.setHeader(
-      "Content-Disposition",
-      "attachment; filename=Input_Documentation_Template.xlsx",
-    );
-    res.setHeader(
-      "Content-Type",
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    exportFilename.setDownloadHeaders(
+      res,
+      exportFilename.build({ report: "input_documentation_template", ext: "xlsx" }),
     );
     res.send(buffer);
   } catch (error) {

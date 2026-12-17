@@ -282,6 +282,7 @@
       window.controlCurrentFormat = format;
       window.controlCurrentMonth = controlMonth.value;
       window.controlCurrentYear = controlYear.value;
+      window.controlCurrentFilename = ExportFilename.fromResponse(response, { report: 'control_sheet', period: { year: window.controlCurrentYear, month: window.controlCurrentMonth }, ext: (window.controlCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('controlPreviewIframe');
       const dlBtn = document.getElementById('controlDownloadPreviewBtn');
@@ -336,7 +337,7 @@
     const url = window.URL.createObjectURL(window.controlCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `control_sheet_${window.controlCurrentYear}_${window.controlCurrentMonth}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.controlCurrentFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();

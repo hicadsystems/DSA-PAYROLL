@@ -329,7 +329,7 @@
       bankInRangeLoadingIndicator.classList.add("hidden");
       printInRangeBtn.disabled = false;
 
-      const filename = `payments_by_bank_in_range_${minAmt}_to_${maxAmt}_${month}_${year}.${format === 'pdf' ? 'pdf' : 'xlsx'}`;
+      const filename = ExportFilename.fromResponse(response, { report: 'payments_in_range', filters: { From: minAmt, To: maxAmt }, period: { year, month }, ext: format === 'pdf' ? 'pdf' : 'xlsx' });
       window.rangeCurrentBlob = blob;
       window.rangeCurrentFormat = format;
       window.rangeCurrentFilename = filename;

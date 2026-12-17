@@ -1821,6 +1821,7 @@
       if (delivery === 'merged') { mergedSpin.style.display = 'block'; }
       else { zipSpin.style.display = 'block'; }
 
+      var _batchName = '';
       fetch('/adm/payslip/pdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
@@ -1828,20 +1829,20 @@
       })
         .then(function (r) {
           if (!r.ok) throw new Error('failed');
+          _batchName = ExportFilename.fromResponse(r, {
+            report: 'payslips',
+            payrollClass: '',
+            period: { year: document.getElementById('adm-year').value, month: document.getElementById('adm-month').value },
+            ext: delivery === 'zip' ? 'zip' : 'pdf'
+          });
           return r.blob();
         })
         .then(function (blob) {
           var url = URL.createObjectURL(blob);
           var link = document.createElement('a');
           link.href = url;
-          // merged: "Payslips April 2025.pdf"  |  zip: "Payslips April 2025.zip"
-          var _mName = getMonthName('adm-month');
-          var _yr = document.getElementById('adm-year').value;
-          if (delivery === 'zip') {
-            link.download = 'Payslips ' + _mName + ' ' + _yr + '.zip';
-          } else {
-            link.download = 'Payslips ' + _mName + ' ' + _yr + '.pdf';
-          }
+          // e.g. payslips_Nov-2026.pdf / payslips_Nov-2026.zip (name from the server)
+          link.download = _batchName;
           link.click();
           setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
         })
@@ -1869,7 +1870,7 @@
       d._selectedMonth = d.payroll_month || '';
       d._selectedYear = d.payroll_year || '';
 
-      var logoPromise = fetch('photos/logo.png')
+      var logoPromise = fetch(companyBrand().logoUrl)
         .then(function (r) { return r.blob(); })
         .then(function (b) {
           return new Promise(function (res) {
@@ -2081,7 +2082,7 @@
       return '<div class="container">'
         + '<div class="header-wrapper">'
         + '<div class="className">' + (emp.payclass ? escHtml(emp.payclass_name || '') : '') + '</div>'
-        + '<div class="header"><h1>DEFENCE SPACE ADMINISTRATION</h1><h2>OBASANJO SPACE CENTRE, ABUJA</h2></div>'
+        + '<div class="header"><h1>' + escHtml(companyBrand().name) + '</h1><h2>' + escHtml(companyBrand().address) + '</h2></div>'
         + '</div>'
         + '<div class="pay-period">'
         + '<span class="pp-left"><strong>Pay Period:</strong> ' + escHtml(emp.payroll_month) + ' ' + escHtml(String(emp.payroll_year || '')) + '</span>'
@@ -2116,8 +2117,18 @@
         + '</style></head><body>' + body + '</body></html>';
     }
 
+    // Agency name, address and logo from the Company Profile (company-branding.js).
+    function companyBrand() {
+      var b = (window.CompanyBranding && window.CompanyBranding.current()) || {};
+      return {
+        name: b.name || 'DEFENCE SPACE ADMINISTRATION',
+        address: b.address || 'OBASANJO SPACE CENTRE, ABUJA',
+        logoUrl: b.logoUrl || 'photos/logo.png'
+      };
+    }
+
     function getPayslipCSS(logoDataUrl, fontsCSS) {
-      var logoUrl = logoDataUrl || 'photos/logo.png';
+      var logoUrl = logoDataUrl || companyBrand().logoUrl;
       return (fontsCSS || '')
         + '@page{size:A5;margin:10mm;margin-top:0.2mm;margin-bottom:0.2mm;}'
         + '*{margin:0;padding:0;box-sizing:border-box;}'
@@ -2168,7 +2179,7 @@
     function openPayslipPreview(data, showStamp) {
       if (_previewBlobUrl) { URL.revokeObjectURL(_previewBlobUrl); _previewBlobUrl = null; }
 
-      var logoPromise = fetch('photos/logo.png')
+      var logoPromise = fetch(companyBrand().logoUrl)
         .then(function (r) { return r.blob(); })
         .then(function (blob) {
           return new Promise(function (resolve) {
@@ -2285,9 +2296,11 @@
           });
         }
         if (!r.ok) throw new Error(r.status === 503 ? 'busy' : 'failed');
+        _lastPayslipName = ExportFilename.nameFromDisposition(r.headers.get('Content-Disposition')) || '';
         return r.blob();
       });
     }
+    var _lastPayslipName = '';
 
     function downloadPayslipPdf(data, showStamp) {
       var dlBtn = document.getElementById('attPreviewDownloadBtn');
@@ -2303,7 +2316,12 @@
           var _other = (_emp.othername || '').trim().toUpperCase();
           var _month = data._selectedMonth || _emp.payroll_month || '';
           var _year = data._selectedYear || _emp.payroll_year || '';
-          link.download = [_surname, _other, _month, _year, 'Payslip'].filter(Boolean).join(' ') + '.pdf';
+          link.download = _lastPayslipName || ExportFilename.build({
+            report: 'payslip',
+            filters: { SvcNo: _emp.numb || _emp.employee_id || '', Name: [_surname, _other].filter(Boolean).join(' ') },
+            period: { year: _year, month: _month },
+            ext: 'pdf'
+          });
           link.click();
           setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
           if (dlBtn) {
@@ -2328,7 +2346,7 @@
       var blob = new Blob([html], { type: 'text/html' });
       var url = URL.createObjectURL(blob);
       var link = document.createElement('a');
-      link.href = url; link.download = 'payslip-preview.html'; link.click();
+      link.href = url; link.download = ExportFilename.build({ report: 'payslip_preview', ext: 'html' }); link.click();
       setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
     }
 

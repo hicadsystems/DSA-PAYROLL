@@ -555,6 +555,7 @@
       window.reconcileCurrentFormat = 'pdf';
       window.reconcileCurrentYear = year;
       window.reconcileCurrentMonth = month;
+      window.reconcileCurrentFilename = ExportFilename.fromResponse(response, { report: 'salary_reconciliation', period: { year: window.reconcileCurrentYear, month: window.reconcileCurrentMonth }, ext: 'pdf' });
 
       const iframe = document.getElementById('reconcilePreviewIframe');
       const blobUrl = window.URL.createObjectURL(blob);
@@ -581,7 +582,7 @@
     const url = window.URL.createObjectURL(window.reconcileCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `salary_reconciliation_${window.reconcileCurrentYear}_${window.reconcileCurrentMonth}.pdf`;
+    a.download = window.reconcileCurrentFilename;
     document.body.appendChild(a); a.click(); a.remove();
     window.URL.revokeObjectURL(url);
     showSuccess('Report downloaded successfully!');

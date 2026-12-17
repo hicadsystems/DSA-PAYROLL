@@ -2,6 +2,7 @@ const pool = require("../../config/db");
 const payPeriodReportService = require("../../services/file-update/inputVariable");
 const BaseReportController = require("../Reports/reportsFallbackController");
 const companySettings = require("../helpers/companySettings");
+const exportFilename = require("../helpers/exportFilename");
 const { GenericExcelExporter } = require("../helpers/excel");
 const fs = require("fs");
 const path = require("path");
@@ -81,6 +82,8 @@ class PayPeriodReportController extends BaseReportController {
           res,
           statistics,
           groupByPayType,
+          req,
+          { year, month },
         );
       } else if (format === "pdf") {
         return this.generatePayPeriodReportPDF(
@@ -89,6 +92,7 @@ class PayPeriodReportController extends BaseReportController {
           res,
           statistics,
           groupByPayType,
+          { year, month },
         );
       }
 
@@ -113,6 +117,8 @@ class PayPeriodReportController extends BaseReportController {
     res,
     statistics,
     groupByPayType = true,
+    req = {},
+    period = "current",
   ) {
     try {
       if (!data || data.length === 0) {
@@ -208,7 +214,7 @@ class PayPeriodReportController extends BaseReportController {
         columns.findIndex((c) => c.key === "amount_to_date") + 1;
 
       const workbook = await exporter.createWorkbook({
-        title: "DSA PAYROLL - INPUT VARIATION REPORT",
+        title: "PAYROLL - INPUT VARIATION REPORT",
         subtitle: "All Records",
         columns: columns,
         data: dataWithSN,
@@ -266,7 +272,11 @@ class PayPeriodReportController extends BaseReportController {
       await exporter.exportToResponse(
         workbook,
         res,
-        `input_variable_report.xlsx`,
+        await exportFilename.forRequest(req, {
+          report: "input_variable",
+          period,
+          ext: "xlsx",
+        }),
       );
     } catch (error) {
       console.error("Pay Period Report Export error:", error);
@@ -285,6 +295,7 @@ class PayPeriodReportController extends BaseReportController {
     res,
     statistics,
     groupByPayType = true,
+    period = "current",
   ) {
     try {
       if (!data || data.length === 0) {
@@ -306,9 +317,7 @@ class PayPeriodReportController extends BaseReportController {
       const templateContent = fs.readFileSync(templatePath, "utf8");
 
       //Load image
-      const image = await companySettings.getSettingsFromFile(
-        "./public/photos/logo.png",
-      );
+      const image = await companySettings.getSettings();
 
       const pdfBuffer = await this.generatePDFWithFallback(
         templatePath,
@@ -336,10 +345,13 @@ class PayPeriodReportController extends BaseReportController {
         },
       );
 
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename=pay_period_report.pdf`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await exportFilename.forRequest(req, {
+          report: "input_variable",
+          period,
+          ext: "pdf",
+        }),
       );
       res.send(pdfBuffer);
     } catch (error) {

@@ -1,6 +1,7 @@
 const payPeriodReportService = require("../../services/audit-trail/inputVariationServices");
 const BaseReportController = require("../Reports/reportsFallbackController");
 const companySettings = require("../helpers/companySettings");
+const exportFilename = require("../helpers/exportFilename");
 const { GenericExcelExporter } = require("../helpers/excel");
 const pool = require("../../config/db");
 //const ExcelJS = require('exceljs');
@@ -51,6 +52,7 @@ class PayPeriodReportController extends BaseReportController {
           res,
           filters,
           statistics,
+          req,
         );
       } else if (format === "pdf") {
         return this.generatePayPeriodReportPDF(
@@ -78,7 +80,7 @@ class PayPeriodReportController extends BaseReportController {
   // ==========================================================================
   // EXCEL GENERATION
   // ==========================================================================
-  async generatePayPeriodReportExcel(data, res, filters, statistics) {
+  async generatePayPeriodReportExcel(data, res, filters, statistics, req) {
     try {
       if (!data || data.length === 0) {
         throw new Error("No data available for the selected filters");
@@ -187,7 +189,7 @@ class PayPeriodReportController extends BaseReportController {
       await exporter.exportToResponse(
         workbook,
         res,
-        `pay_period_report_${filters.fromPeriod || "all"}_${filters.toPeriod || "all"}.xlsx`,
+        await this.payPeriodReportFilename(req, filters, "xlsx"),
       );
     } catch (error) {
       console.error("Pay Period Report Export error:", error);
@@ -215,9 +217,7 @@ class PayPeriodReportController extends BaseReportController {
       const templateContent = fs.readFileSync(templatePath, "utf8");
 
       //Load image
-      const image = await companySettings.getSettingsFromFile(
-        "./public/photos/logo.png",
-      );
+      const image = await companySettings.getSettings();
 
       // Format filter description
       let filterDescription = "";
@@ -252,10 +252,9 @@ class PayPeriodReportController extends BaseReportController {
         },
       );
 
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename=pay_period_report_${filters.fromPeriod || "all"}_${filters.toPeriod || "all"}.pdf`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await this.payPeriodReportFilename(req, filters, "pdf"),
       );
       res.send(pdfBuffer);
     } catch (error) {
@@ -265,6 +264,19 @@ class PayPeriodReportController extends BaseReportController {
         error: error.message,
       });
     }
+  }
+
+  payPeriodReportFilename(req, filters, ext) {
+    return exportFilename.forRequest(req, {
+      report: "pay_period_report",
+      filters: {
+        Employee: filters.emplId,
+        Operator: filters.createdBy,
+        Type: filters.payType,
+      },
+      period: { from: filters.fromPeriod, to: filters.toPeriod },
+      ext,
+    });
   }
 
   // ==========================================================================

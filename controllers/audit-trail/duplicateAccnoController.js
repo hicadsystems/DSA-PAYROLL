@@ -1,6 +1,7 @@
 const duplicateAccountService = require("../../services/audit-trail/duplicateAccnoService");
 const BaseReportController = require("../Reports/reportsFallbackController");
 const companySettings = require("../helpers/companySettings");
+const exportFilename = require("../helpers/exportFilename");
 const ExcelJS = require("exceljs");
 //const jsreport = require('jsreport-core')();
 const fs = require("fs");
@@ -79,6 +80,7 @@ class DuplicateAccountController extends BaseReportController {
           res,
           filters,
           statistics,
+          req,
         );
       } else if (format === "pdf") {
         return this.generateDuplicateAccountPDF(
@@ -112,14 +114,15 @@ class DuplicateAccountController extends BaseReportController {
   // ==========================================================================
   // EXCEL GENERATION
   // ==========================================================================
-  async generateDuplicateAccountExcel(data, res, filters, statistics) {
+  async generateDuplicateAccountExcel(data, res, filters, statistics, req) {
+    const profile = await companySettings.getProfile();
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet("Duplicate Accounts");
 
     // Title
     worksheet.mergeCells("A1:H1");
     const titleCell = worksheet.getCell("A1");
-    titleCell.value = "DSA - DUPLICATE ACCOUNT NUMBER REPORT";
+    titleCell.value = `${profile.name.toUpperCase()} - DUPLICATE ACCOUNT NUMBER REPORT`;
     titleCell.font = { bold: true, size: 16, color: { argb: "FFFFFFFF" } };
     titleCell.alignment = { horizontal: "center", vertical: "middle" };
     titleCell.fill = {
@@ -291,13 +294,9 @@ class DuplicateAccountController extends BaseReportController {
     worksheet.getColumn(7).width = 12;
     worksheet.getColumn(8).width = 15;
 
-    res.setHeader(
-      "Content-Type",
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    );
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename=duplicate_accounts_${new Date().toISOString().split("T")[0]}.xlsx`,
+    exportFilename.setDownloadHeaders(
+      res,
+      await this.duplicateAccountFilename(req, data, filters, "xlsx"),
     );
 
     await workbook.xlsx.write(res);
@@ -321,9 +320,7 @@ class DuplicateAccountController extends BaseReportController {
         "../../templates/duplicate-accounts.html",
       );
       //Load image
-      const image = await companySettings.getSettingsFromFile(
-        "./public/photos/logo.png",
-      );
+      const image = await companySettings.getSettings();
 
       if (!fs.existsSync(templatePath)) {
         console.error("❌ Template file not found:", templatePath);
@@ -361,10 +358,9 @@ class DuplicateAccountController extends BaseReportController {
 
       console.log("✅ PDF generated successfully");
 
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename=duplicate_accounts_${new Date().toISOString().split("T")[0]}.pdf`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await this.duplicateAccountFilename(req, data, filters, "pdf"),
       );
       res.send(pdfBuffer);
     } catch (error) {
@@ -455,6 +451,23 @@ class DuplicateAccountController extends BaseReportController {
   // ==========================================================================
   // HELPER FUNCTIONS
   // ==========================================================================
+
+  // Report has no period filter: the file carries the current processing month.
+  async duplicateAccountFilename(req, data, filters, ext) {
+    const profile = await companySettings.getProfile();
+    const bank = filters.bankCode
+      ? (data && data[0] && data[0].bank_name) || filters.bankCode
+      : "";
+    return exportFilename.forRequest(req, {
+      report: "duplicate_accounts",
+      filters: {
+        Bank: bank,
+        Status: filters.includeInactive ? "Including Inactive" : "",
+      },
+      period: { year: profile.processYear, month: profile.processMonth },
+      ext,
+    });
+  }
 
   async getDatabaseNameFromRequest(req) {
     const currentDb = req.current_class;

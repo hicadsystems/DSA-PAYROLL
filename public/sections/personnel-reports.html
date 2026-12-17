@@ -454,6 +454,7 @@
 
         window.personnelCurrentBlob = blob;
         window.personnelCurrentFormat = exportFormat;
+        window.personnelCurrentFilename = ExportFilename.fromResponse(response, { report: 'personnel_report', ext: (window.personnelCurrentFormat === 'excel' ? 'xlsx' : 'pdf') });
 
         const iframe = document.getElementById('personnelPreviewIframe');
         const dlBtn = document.getElementById('personnelDownloadPreviewBtn');
@@ -506,7 +507,7 @@
     const url = window.URL.createObjectURL(window.personnelCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `personnel_report_${new Date().toISOString().split('T')[0]}.${fmt === 'excel' ? 'xlsx' : 'pdf'}`;
+    a.download = window.personnelCurrentFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();

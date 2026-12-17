@@ -340,7 +340,7 @@
     const url = window.URL.createObjectURL(window.variationCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `variation_report_${window.variationCurrentFromPeriod}_${window.variationCurrentToPeriod}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.variationCurrentFilename;
     document.body.appendChild(a); a.click(); a.remove();
     window.URL.revokeObjectURL(url);
     document.getElementById('variationSuccessMessage').textContent = 'Report downloaded successfully!';
@@ -400,6 +400,7 @@
       window.variationCurrentFormat = exportFormat;
       window.variationCurrentFromPeriod = fromPeriod;
       window.variationCurrentToPeriod = toPeriod;
+      window.variationCurrentFilename = ExportFilename.fromResponse(response, { report: 'variation_report', period: { from: window.variationCurrentFromPeriod, to: window.variationCurrentToPeriod }, ext: (window.variationCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('variationPreviewIframe');
       const dlBtn = document.getElementById('variationDownloadPreviewBtn');

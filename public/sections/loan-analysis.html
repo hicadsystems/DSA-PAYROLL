@@ -295,6 +295,7 @@
       window.loanCurrentFormat = format;
       window.loanCurrentMonth = month;
       window.loanCurrentYear = year;
+      window.loanCurrentFilename = ExportFilename.fromResponse(response, { report: 'loan_analysis', period: { year: window.loanCurrentYear, month: window.loanCurrentMonth }, ext: (window.loanCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('loanPreviewIframe');
       const dlBtn = document.getElementById('loanDownloadPreviewBtn');
@@ -350,7 +351,7 @@
     const url = window.URL.createObjectURL(window.loanCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `loan_analysis_${window.loanCurrentMonth}_${window.loanCurrentYear}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.loanCurrentFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();

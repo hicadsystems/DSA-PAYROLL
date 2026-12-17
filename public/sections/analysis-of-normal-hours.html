@@ -141,7 +141,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "Normal_Hours_Report.csv";
+    a.download = ExportFilename.build({ report: 'normal_hours', payrollClass: ExportFilename.payrollClass(), ext: 'csv' });
     a.click();
     URL.revokeObjectURL(url);
     showNhSuccess("Report Exported");

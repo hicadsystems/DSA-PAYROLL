@@ -412,6 +412,7 @@
       window.payrollCurrentFormat = format;
       window.payrollCurrentMonth = month;
       window.payrollCurrentYear = year;
+      window.payrollCurrentFilename = ExportFilename.fromResponse(response, { report: 'payroll_register', period: { year: window.payrollCurrentYear, month: window.payrollCurrentMonth }, ext: (window.payrollCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('payrollPreviewIframe');
       const dlBtn = document.getElementById('payrollDownloadPreviewBtn');
@@ -467,7 +468,7 @@
     const url = window.URL.createObjectURL(window.payrollCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `payroll_register_${window.payrollCurrentMonth}_${window.payrollCurrentYear}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.payrollCurrentFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();

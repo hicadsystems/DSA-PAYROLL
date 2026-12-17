@@ -75,6 +75,8 @@ app.use(
     origin: corsOrigins,
     methods: ["GET", "POST", "PUT", "DELETE"],
     credentials: true,
+    // lets the browser read the export file name the server chose
+    exposedHeaders: ["Content-Disposition"],
   }),
 );
 

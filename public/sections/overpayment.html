@@ -194,7 +194,7 @@
     const url = window.URL.createObjectURL(window.overpayCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `overpayment_analysis_${window.overpayCurrentPeriod}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.overpayCurrentFilename;
     document.body.appendChild(a); a.click(); a.remove();
     window.URL.revokeObjectURL(url);
     document.getElementById('overpaySuccessMessage').textContent = 'Report downloaded successfully!';
@@ -217,6 +217,7 @@
       window.overpayCurrentBlob = blob;
       window.overpayCurrentFormat = exportFormat;
       window.overpayCurrentPeriod = period;
+      window.overpayCurrentFilename = ExportFilename.fromResponse(response, { report: 'overpayment_analysis', period: window.overpayCurrentPeriod, ext: (window.overpayCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('overpayPreviewIframe');
       const dlBtn = document.getElementById('overpayDownloadPreviewBtn');

@@ -2,6 +2,7 @@ const varianceAnalysisService = require("../../services/audit-trail/varianceAnal
 const BaseReportController = require("../Reports/reportsFallbackController");
 const { GenericExcelExporter } = require("../helpers/excel");
 const companySettings = require("../helpers/companySettings");
+const exportFilename = require("../helpers/exportFilename");
 const ExcelJS = require("exceljs");
 //const jsreport = require('jsreport-core')();
 const fs = require("fs");
@@ -106,6 +107,7 @@ class VarianceAnalysisController extends BaseReportController {
       }
 
       const exporter = new GenericExcelExporter();
+      await exporter.loadCompany(); // company name for the sheet headers
       const data = result.data;
       const className = await this.getDatabaseNameFromRequest(req);
       const workbook = new ExcelJS.Workbook();
@@ -328,13 +330,9 @@ class VarianceAnalysisController extends BaseReportController {
         });
       });
 
-      res.setHeader(
-        "Content-Type",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      );
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename=salary_variance_${result.period}.xlsx`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await this.salaryVarianceFilename(req, result, "xlsx"),
       );
       await workbook.xlsx.write(res);
       res.end();
@@ -344,6 +342,31 @@ class VarianceAnalysisController extends BaseReportController {
         res.status(500).json({ success: false, error: error.message });
       }
     }
+  }
+
+  // period = the selected YYYYMM; Type = the pay types picked (req.query.payTypes)
+  salaryVarianceFilename(req, result, ext) {
+    return exportFilename.forRequest(req, {
+      report: "salary_variance",
+      filters: { Type: req.query.payTypes },
+      period: result.period || req.query.period,
+      ext,
+    });
+  }
+
+  // Only a month is selected (req.query.period = 1-12); the year is the
+  // current processing year, as in the service.
+  async overpaymentFilename(req, result, ext) {
+    let year = null;
+    try {
+      const current = await varianceAnalysisService.getCurrentPeriod();
+      year = current && current.year;
+    } catch (e) {}
+    return exportFilename.forRequest(req, {
+      report: "overpayment_analysis",
+      period: { year, month: result.month || req.query.period },
+      ext,
+    });
   }
 
   _getUniqueSheetName(baseName, tracker) {
@@ -429,7 +452,7 @@ class VarianceAnalysisController extends BaseReportController {
       const subtitle = `Period: ${varianceAnalysisService.formatPeriod(result.monthName)} | Threshold: ${result.threshold_percentage}% | Pay Element: ${result.pay_element}`;
 
       const workbook = await exporter.createWorkbook({
-        title: "DSA - OVERPAYMENT ANALYSIS",
+        title: "OVERPAYMENT ANALYSIS",
         subtitle: subtitle,
         className: className,
         columns: columns,
@@ -488,7 +511,7 @@ class VarianceAnalysisController extends BaseReportController {
       await exporter.exportToResponse(
         workbook,
         res,
-        `overpayment_analysis_${result.period}.xlsx`,
+        await this.overpaymentFilename(req, result, "xlsx"),
       );
     } catch (error) {
       console.error("Overpayment Export error:", error);
@@ -514,9 +537,7 @@ class VarianceAnalysisController extends BaseReportController {
       const templateContent = fs.readFileSync(templatePath, "utf8");
 
       //Load image
-      const image = await companySettings.getSettingsFromFile(
-        "./public/photos/logo.png",
-      );
+      const image = await companySettings.getSettings();
 
       const pdfBuffer = await this.generatePDFWithFallback(
         templatePath,
@@ -538,10 +559,9 @@ class VarianceAnalysisController extends BaseReportController {
         },
       );
 
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename=salary_variance_${result.period}.pdf`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await this.salaryVarianceFilename(req, result, "pdf"),
       );
       res.send(pdfBuffer);
     } catch (error) {
@@ -568,9 +588,7 @@ class VarianceAnalysisController extends BaseReportController {
       const templateContent = fs.readFileSync(templatePath, "utf8");
 
       //Load image
-      const image = await companySettings.getSettingsFromFile(
-        "./public/photos/logo.png",
-      );
+      const image = await companySettings.getSettings();
 
       const pdfBuffer = await this.generatePDFWithFallback(
         templatePath,
@@ -593,10 +611,9 @@ class VarianceAnalysisController extends BaseReportController {
         },
       );
 
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename=overpayment_analysis_${result.period}.pdf`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await this.overpaymentFilename(req, result, "pdf"),
       );
       res.send(pdfBuffer);
     } catch (error) {

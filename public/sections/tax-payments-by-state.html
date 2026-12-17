@@ -316,6 +316,7 @@
       window.taxCurrentFormat = format;
       window.taxCurrentMonth = taxMonth.value;
       window.taxCurrentYear = new Date().getFullYear();
+      window.taxCurrentFilename = ExportFilename.fromResponse(response, { report: 'tax_report', period: { year: window.taxCurrentYear, month: window.taxCurrentMonth }, ext: (window.taxCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('taxPreviewIframe');
       const dlBtn = document.getElementById('taxDownloadPreviewBtn');
@@ -371,7 +372,7 @@
     const url = window.URL.createObjectURL(window.taxCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `tax_report_${window.taxCurrentMonth}_${window.taxCurrentYear}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.taxCurrentFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();
