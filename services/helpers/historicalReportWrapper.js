@@ -195,31 +195,33 @@ class SeamlessHistoricalWrapper {
       return `(SELECT 
         ${year} as cyear,
         ${month} as pmonth,
-        his_type as type1,
-        his_type as desc1,
+        ph.his_type as type1,
+        ph.his_type as desc1,
         CASE 
-          WHEN LEFT(his_type, 2) IN ('BP', 'BT', 'PT', 'FP') THEN CAST(amtthismth${month} AS DECIMAL(15,2))
+          WHEN LEFT(ph.his_type, 2) IN ('BP', 'BT', 'PT', 'FP') THEN CAST(ph.amtthismth${month} AS DECIMAL(15,2))
           ELSE 0.00
         END as amt1,
         CASE 
-          WHEN LEFT(his_type, 2) IN ('PR', 'PL') THEN CAST(amtthismth${month} AS DECIMAL(15,2))
+          WHEN LEFT(ph.his_type, 2) IN ('PR', 'PL') THEN CAST(ph.amtthismth${month} AS DECIMAL(15,2))
           ELSE 0.00
         END as amt2,
         CASE 
-          WHEN his_type = 'PY02' THEN CAST(amtthismth${month} AS DECIMAL(15,2))
+          WHEN ph.his_type = 'PY02' THEN CAST(ph.amtthismth${month} AS DECIMAL(15,2))
           ELSE 0.00
         END as tax,
         CASE 
-          WHEN his_type = 'PY01' THEN CAST(amtthismth${month} AS DECIMAL(15,2))
+          WHEN ph.his_type = 'PY01' THEN CAST(ph.amtthismth${month} AS DECIMAL(15,2))
           ELSE 0.00
         END as net,
         CASE 
-          WHEN his_type = 'PY03' THEN CAST(amtthismth${month} AS DECIMAL(15,2))
+          WHEN ph.his_type = 'PY03' THEN CAST(ph.amtthismth${month} AS DECIMAL(15,2))
           ELSE 0.00
         END as roundup,
-        '' as ledger1
-      FROM py_payhistory
-      WHERE his_year = ${year}) ${tableAlias}`;
+        '' as ledger1,
+        COALESCE(he.Location, '00') as loc
+      FROM py_payhistory ph
+      LEFT JOIN hr_employees he ON he.Empl_ID = ph.his_empno
+      WHERE ph.his_year = ${year}) ${tableAlias}`;
       // Removed: AND amtthismth${month} > 0
     });
   }

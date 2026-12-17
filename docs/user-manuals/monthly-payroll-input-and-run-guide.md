@@ -121,6 +121,7 @@ After a successful calculation:
 1. Open **Payroll Calculations > Calculation Reports** and review the calculation results and any reconciliation or variance information.
 2. Compare employee counts and gross pay, deductions, and net pay totals with approved control figures. Investigate unexpected changes, missing employees, duplicate payments, unusually high or low values, and bank/account issues before approval.
 3. Use **Reports** to review the applicable [Payroll Register](../../public/sections/payroll-register.html), [Payslips](../../public/sections/pay-slips.html), and [Control Sheet/Journal](../../public/sections/control-sheet.html). Check the reports relevant to your organization's approval and payment procedures.
+   The Payslips, Analysis of Earnings/Deductions, Payments by Bank, Loan Analysis, and Control Sheet reports also support an optional **Location** filter. Leave it at **All Locations** to retain the existing report scope; choosing a location limits the report to employees assigned there and prints the location name beside the payroll class.
 4. If a material error is found, follow your organization's correction and authorization procedure. Do not advance the period while results are unresolved.
 
 ## Complete month-end

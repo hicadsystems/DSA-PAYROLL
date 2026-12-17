@@ -84,6 +84,14 @@
       </select>
     </div>
 
+    <div>
+      <label for="earningsLocation" class="block text-sm font-medium mb-1">Location</label>
+      <select id="earningsLocation" name="location"
+        class="w-full bg-transparent border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+        <option value="">All Locations</option>
+      </select>
+    </div>
+
     <!-- Processing Month -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
       <div class="col-span-1">
@@ -226,6 +234,7 @@
   const paymentType = document.getElementById("paymentType");
   const processingMonth = document.getElementById("processingMonth");
   const processingYear = document.getElementById("processingYear");
+  const earningsLocation = document.getElementById("earningsLocation");
   const printBtn = document.getElementById("printBtn");
   const clearPrintBtn = document.getElementById("clearPrintBtn");
   const earningsLoadingIndicator = document.getElementById("earningsLoadingIndicator");
@@ -255,6 +264,12 @@
           const period = result.data.currentPeriod;
           processingYear.value = period.year;
           processingMonth.value = period.month;
+          (result.data.locations || []).forEach(location => {
+            const option = document.createElement("option");
+            option.value = location.location_code;
+            option.textContent = location.location_name || location.location_code;
+            earningsLocation.appendChild(option);
+          });
         }
       }
     } catch (error) {
@@ -346,6 +361,10 @@
         format, month, year,
         summary: summary ? '1' : '0'
       });
+
+      if (earningsLocation.value) {
+        params.append('location', earningsLocation.value);
+      }
 
       if (specificType.checked && paymentType.value) {
         params.append('payment_type', paymentType.value);

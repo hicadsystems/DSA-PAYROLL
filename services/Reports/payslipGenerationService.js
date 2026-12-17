@@ -42,6 +42,7 @@ class PayslipGenerationService {
       optbank, // Option: By bank
       optloc, // Option: By location
       optindividual, // Option: Individual employee
+      location,
       empIds: idList, // Option: explicit list of employee IDs (self-service / admin)
       wxdate, // Processing date
       station, // Workstation/user ID (from req.user_fullname)
@@ -104,6 +105,7 @@ class PayslipGenerationService {
         optbank,
         optloc,
         optindividual,
+        location,
         empIds: idList,
       });
 
@@ -489,6 +491,7 @@ class PayslipGenerationService {
       optbank,
       optloc,
       optindividual,
+      location,
       empIds,
     } = options;
 
@@ -496,8 +499,10 @@ class PayslipGenerationService {
       SELECT
         empl_id, dateleft, factory, location, title,
         surname, othername, bankacnumber, bankcode,
-        gradelevel, gradetype, nsitfcode, payrollclass
+        gradelevel, gradetype, nsitfcode, payrollclass,
+        COALESCE(cc.unitdesc, py_wkemployees.location) AS location_name
       FROM py_wkemployees
+      LEFT JOIN ac_costcentre cc ON cc.unitcode = py_wkemployees.location
       WHERE 1=1
     `;
     const params = [];
@@ -505,6 +510,11 @@ class PayslipGenerationService {
     if (branch) {
       query += ` AND payrollclass = ?`;
       params.push(branch);
+    }
+
+    if (location) {
+      query += ` AND location = ?`;
+      params.push(location);
     }
 
     if (Array.isArray(empIds) && empIds.length > 0) {

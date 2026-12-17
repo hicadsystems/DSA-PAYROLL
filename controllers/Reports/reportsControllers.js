@@ -130,6 +130,7 @@ class ReportController extends BaseReportController {
         gradelevel: employee.gradelevel || "",
         gradetype: employee.gradetype || "",
         department: employee.location || "",
+        location_name: employee.location_name || employee.location || "",
         factory: employee.factory || "",
 
         // Bank Info
@@ -174,6 +175,7 @@ class ReportController extends BaseReportController {
       empno1,
       empno2,
       branch,
+      location,
       optall,
       optrange,
       optbank,
@@ -197,6 +199,7 @@ class ReportController extends BaseReportController {
       empno1,
       empno2,
       branch,
+      location,
       optall,
       optrange,
       optbank,
@@ -733,7 +736,9 @@ class ReportController extends BaseReportController {
         };
 
         // .pp-center — payclass name (not employee name, unlike consolidated)
-        const classRow = ws.addRow([`${emp.payclass_name || ""} PAYSLIP`]);
+        const classRow = ws.addRow([
+          `${emp.payclass_name || ""}${emp.location_name ? ` | ${emp.location_name}` : ""} PAYSLIP`,
+        ]);
         ws.mergeCells(classRow.number, 1, classRow.number, COLS);
         classRow.getCell(1).font = {
           name: "Times New Roman",
@@ -906,6 +911,9 @@ class ReportController extends BaseReportController {
       const isCbn = filters.cbnFormat === "true" || filters.cbnFormat === true;
       // CBN format is always built from the detailed rows
       if (isCbn) filters.summaryOnly = "false";
+      filters.locationName = filters.location
+        ? await reportService.getLocationName(filters.location)
+        : "";
       const result = await reportService.getPaymentsByBank(filters);
 
       if (isCbn) {
@@ -996,6 +1004,7 @@ class ReportController extends BaseReportController {
               classData.data,
               classData.payrollClass,
               period,
+              filters.locationName,
             );
           } else {
             // Detailed for this class - separate sheet per bank group
@@ -1006,6 +1015,7 @@ class ReportController extends BaseReportController {
               classData.payrollClass,
               period,
               sheetNameTracker,
+              filters.locationName,
             );
           }
         });
@@ -1054,6 +1064,7 @@ class ReportController extends BaseReportController {
             data,
             className,
             period,
+            filters.locationName,
           );
 
           res.setHeader(
@@ -1080,6 +1091,7 @@ class ReportController extends BaseReportController {
             className,
             period,
             sheetNameTracker,
+            filters.locationName,
           );
 
           res.setHeader(
@@ -1100,7 +1112,14 @@ class ReportController extends BaseReportController {
     }
   }
 
-  _addBankSummaryToWorksheet(worksheet, exporter, data, className, period) {
+  _addBankSummaryToWorksheet(
+    worksheet,
+    exporter,
+    data,
+    className,
+    period,
+    locationName,
+  ) {
     // Group data by bank and branch if not already grouped
     let bankGroups;
 
@@ -1166,8 +1185,12 @@ class ReportController extends BaseReportController {
     row++;
 
     worksheet.mergeCells(row, 1, row, 4);
-    worksheet.getCell(row, 1).value = `Class: ${className} | Period: ${period}`;
-    worksheet.getCell(row, 1).font = { size: 10, italic: true };
+    this.setClassPeriodLocation(
+      worksheet.getCell(row, 1),
+      className,
+      period,
+      locationName,
+    );
     worksheet.getCell(row, 1).alignment = {
       horizontal: "center",
       vertical: "middle",
@@ -1280,6 +1303,7 @@ class ReportController extends BaseReportController {
     className,
     period,
     sheetNameTracker = {},
+    locationName,
   ) {
     // Removed Bank Code and Branch columns since they're in the frozen header
     const columns = [
@@ -1370,9 +1394,12 @@ class ReportController extends BaseReportController {
 
       // Class and Period
       worksheet.mergeCells(row, 1, row, columns.length);
-      worksheet.getCell(row, 1).value =
-        `Class: ${className} | Period: ${period}`;
-      worksheet.getCell(row, 1).font = { size: 10, italic: true };
+      this.setClassPeriodLocation(
+        worksheet.getCell(row, 1),
+        className,
+        period,
+        locationName,
+      );
       worksheet.getCell(row, 1).alignment = {
         horizontal: "center",
         vertical: "middle",
@@ -1500,6 +1527,7 @@ class ReportController extends BaseReportController {
       })),
       className,
       period,
+      locationName,
     );
   }
 
@@ -1539,6 +1567,7 @@ class ReportController extends BaseReportController {
         isMultiClass: isMultiClass,
         reportTitle: isSummary ? "Summary Report" : "Detailed Report",
         className: await this.getDatabaseNameFromRequest(req),
+        locationName: filters.locationName,
         ...image,
         summary: summary,
         failedClasses: failedClasses,
@@ -1666,6 +1695,9 @@ class ReportController extends BaseReportController {
         summaryOnly: summary === "1" || summary === "true",
         paymentType: payment_type,
       };
+      filters.locationName = filters.location
+        ? await reportService.getLocationName(filters.location)
+        : "";
 
       console.log("Filters:", filters); // DEBUG
 
@@ -1682,7 +1714,12 @@ class ReportController extends BaseReportController {
           res,
         );
       } else if (format === "pdf") {
-        return this.generateEarningsDeductionsAnalysisPDF(data, req, res);
+        return this.generateEarningsDeductionsAnalysisPDF(
+          data,
+          filters,
+          req,
+          res,
+        );
       }
 
       res.json({ success: true, data });
@@ -1765,7 +1802,20 @@ class ReportController extends BaseReportController {
 
         const workbook = await exporter.createWorkbook({
           title: "EARNINGS & DEDUCTIONS ANALYSIS",
-          subtitle: "Payment Code Summary",
+          subtitle: filters.locationName
+            ? {
+                richText: [
+                  {
+                    text: "Payment Code Summary | Location: ",
+                    font: { size: 10, italic: true },
+                  },
+                  {
+                    text: filters.locationName,
+                    font: { size: 10, bold: true, italic: true },
+                  },
+                ],
+              }
+            : "Payment Code Summary",
           columns: columns,
           data: dataWithSN,
           totals: {
@@ -1881,9 +1931,12 @@ class ReportController extends BaseReportController {
 
             // Class and Period
             worksheet.mergeCells(row, 1, row, columns.length);
-            worksheet.getCell(row, 1).value =
-              `Class: ${className} | Period: ${period}`;
-            worksheet.getCell(row, 1).font = { size: 10, italic: true };
+            this.setClassPeriodLocation(
+              worksheet.getCell(row, 1),
+              className,
+              period,
+              filters.locationName,
+            );
             worksheet.getCell(row, 1).alignment = {
               horizontal: "center",
               vertical: "middle",
@@ -2166,7 +2219,7 @@ class ReportController extends BaseReportController {
     };
   }
 
-  async generateEarningsDeductionsAnalysisPDF(data, req, res) {
+  async generateEarningsDeductionsAnalysisPDF(data, filters, req, res) {
     try {
       if (!data || data.length === 0) {
         throw new Error("No data available for the selected filters");
@@ -2255,6 +2308,7 @@ class ReportController extends BaseReportController {
           month: data[0]?.month || "N/A",
           year: data[0]?.year || "N/A",
           className: await this.getDatabaseNameFromRequest(req),
+          locationName: filters.locationName,
           isSummary: isSummary,
           ...image,
         },
@@ -2282,6 +2336,9 @@ class ReportController extends BaseReportController {
   async generateLoanAnalysis(req, res) {
     try {
       const { format, ...filters } = req.query;
+      filters.locationName = filters.location
+        ? await reportService.getLocationName(filters.location)
+        : "";
       const data = await reportService.getLoanAnalysis(filters);
 
       if (format === "excel") {
@@ -2386,9 +2443,12 @@ class ReportController extends BaseReportController {
 
         // Class and Period
         worksheet.mergeCells(row, 1, row, columns.length);
-        worksheet.getCell(row, 1).value =
-          `Class: ${className} | Period: ${period}`;
-        worksheet.getCell(row, 1).font = { size: 10, italic: true };
+        this.setClassPeriodLocation(
+          worksheet.getCell(row, 1),
+          className,
+          period,
+          filters.locationName,
+        );
         worksheet.getCell(row, 1).alignment = {
           horizontal: "center",
           vertical: "middle",
@@ -2530,6 +2590,7 @@ class ReportController extends BaseReportController {
         loanTypeTotals,
         className,
         period,
+        filters.locationName,
       );
 
       res.setHeader(
@@ -2555,6 +2616,7 @@ class ReportController extends BaseReportController {
     loanTypeTotals,
     className,
     period,
+    locationName,
   ) {
     worksheet.getColumn(1).width = 30;
     worksheet.getColumn(2).width = 35;
@@ -2588,8 +2650,12 @@ class ReportController extends BaseReportController {
     row++;
 
     worksheet.mergeCells(row, 1, row, 5);
-    worksheet.getCell(row, 1).value = `Class: ${className} | Period: ${period}`;
-    worksheet.getCell(row, 1).font = { size: 10, italic: true };
+    this.setClassPeriodLocation(
+      worksheet.getCell(row, 1),
+      className,
+      period,
+      locationName,
+    );
     worksheet.getCell(row, 1).alignment = {
       horizontal: "center",
       vertical: "middle",
@@ -2742,6 +2808,7 @@ class ReportController extends BaseReportController {
         reportDate: new Date(),
         month: filters.month || "N/A",
         year: filters.year || "N/A",
+        locationName: filters.locationName,
         ...image,
       };
 
@@ -3111,17 +3178,35 @@ class ReportController extends BaseReportController {
     try {
       const currentPeriod = await reportService.getCurrentPeriod();
       const bank = await reportService.getAvailableBanks(req);
+      const locations = await reportService.getAvailableLocations();
 
       res.json({
         success: true,
         data: {
           bank,
           currentPeriod,
+          locations,
         },
       });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });
     }
+  }
+
+  setClassPeriodLocation(cell, className, period, locationName) {
+    const header = `Class: ${className} | Period: ${period}`;
+    if (!locationName) {
+      cell.value = header;
+      cell.font = { size: 10, italic: true };
+      return;
+    }
+
+    cell.value = {
+      richText: [
+        { text: `${header} | Location: `, font: { size: 10, italic: true } },
+        { text: locationName, font: { size: 10, bold: true, italic: true } },
+      ],
+    };
   }
 
   formatCurrency(amount) {
