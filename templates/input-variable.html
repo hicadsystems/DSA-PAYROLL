@@ -290,7 +290,7 @@
         </tr>
         {{#each this.records}}
         <tr>
-          <td>{{this.employee_id}}</td>
+          <td style="white-space: nowrap">{{this.employee_id}}</td>
           <td>
             {{#if
             this.rank_display}}{{this.rank_display}}{{else}}{{this.Title}}{{/if}}
@@ -311,7 +311,7 @@
         </tr>
         {{/each}} {{/each}} {{else}} {{#each data}}
         <tr>
-          <td>{{this.employee_id}}</td>
+          <td style="white-space: nowrap">{{this.employee_id}}</td>
           <td>
             {{#if
             this.rank_display}}{{this.rank_display}}{{else}}{{this.Title}}{{/if}}
