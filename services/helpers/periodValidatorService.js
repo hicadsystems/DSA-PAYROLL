@@ -26,6 +26,27 @@ class PeriodValidatorService {
       }
     }
 
+    // The month becomes part of a column name (amtthismth<month>): accept
+    // whole numbers only.
+    const requestedYear = Number(String(year).trim());
+    const requestedMonth = Number(String(month).trim());
+    if (
+      !Number.isInteger(requestedYear) ||
+      requestedYear < 1900 ||
+      requestedYear > 2999 ||
+      !Number.isInteger(requestedMonth) ||
+      requestedMonth < 1 ||
+      requestedMonth > 12
+    ) {
+      return {
+        isValid: false,
+        code: "INVALID_PERIOD",
+        dataSource: null,
+        errorMessage: `Invalid period: year ${year}, month ${month}. Choose a month from 1 to 12 and a four-digit year.`,
+        period: null,
+      };
+    }
+
     try {
       // Get current period from BT05
       const currentPeriod = await this.getCurrentPeriod();
@@ -37,6 +58,7 @@ class PeriodValidatorService {
         console.log("   ❌ No current period found");
         return {
           isValid: false,
+          code: "NO_CURRENT_PERIOD",
           dataSource: null,
           errorMessage:
             "Current period not found. Please initialize BT05 in py_stdrate.",
@@ -44,10 +66,8 @@ class PeriodValidatorService {
         };
       }
 
-      const requestedYear = parseInt(year);
-      const requestedMonth = parseInt(month);
-      const currentYear = currentPeriod.year;
-      const currentMonth = currentPeriod.month;
+      const currentYear = parseInt(currentPeriod.year, 10);
+      const currentMonth = parseInt(currentPeriod.month, 10);
 
       // Check if requesting future period
       if (
@@ -57,6 +77,7 @@ class PeriodValidatorService {
         console.log("   ❌ Future period requested");
         return {
           isValid: false,
+          code: "FUTURE_PERIOD",
           dataSource: null,
           errorMessage: `Cannot select future period. Current period is ${this.getMonthName(currentMonth)} ${currentYear}.`,
           period: currentPeriod,
@@ -74,6 +95,7 @@ class PeriodValidatorService {
           );
           return {
             isValid: false,
+            code: "NOT_CALCULATED",
             dataSource: "current",
             errorMessage: `Calculation not completed for ${this.getMonthName(requestedMonth)} ${requestedYear}. Please complete payroll calculation before generating reports for ${this.getMonthName(requestedMonth)} ${requestedYear}.`,
             period: currentPeriod,
@@ -91,6 +113,7 @@ class PeriodValidatorService {
           console.log("   ❌ No current period data found");
           return {
             isValid: false,
+            code: "NO_DATA",
             dataSource: "current",
             errorMessage: `No payroll data found for ${this.getMonthName(requestedMonth)} ${requestedYear}.`,
             period: currentPeriod,
@@ -118,8 +141,9 @@ class PeriodValidatorService {
         console.log("   ❌ No historical data found");
         return {
           isValid: false,
+          code: "NO_HISTORY",
           dataSource: "history",
-          errorMessage: `No historical data found for ${this.getMonthName(requestedMonth)} ${requestedYear}. Month-end may not have been processed for this period.`,
+          errorMessage: `There is no pay history for ${this.getMonthName(requestedMonth)} ${requestedYear}: month-end was not run for that month, or no one was paid in this payroll class. Choose another month.`,
           period: currentPeriod,
         };
       }
@@ -135,6 +159,7 @@ class PeriodValidatorService {
       console.error("❌ [VALIDATOR] Error:", error.message);
       return {
         isValid: false,
+        code: "ERROR",
         dataSource: null,
         errorMessage: `Validation error: ${error.message}`,
         period: null,
