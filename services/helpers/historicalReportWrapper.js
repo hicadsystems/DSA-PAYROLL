@@ -10,6 +10,9 @@ class SeamlessHistoricalWrapper {
     this.currentYear = null;
     this.queryCount = 0;
     this.transformCount = 0;
+    // true when py_mastercum still holds the requested month's rows
+    // (his_type = month): see activate()
+    this.cumulativeKept = false;
   }
 
   /**
@@ -157,10 +160,14 @@ class SeamlessHistoricalWrapper {
       changesMade.push("py_masterpayded → py_payhistory subquery");
     }
 
-    // Replace py_mastercum
-    if (/py_mastercum/i.test(sql)) {
+    // Replace py_mastercum, unless it still holds this month's rows: then the
+    // query's own "his_type = month" already reads the month's real tax,
+    // gross and net figures, which py_payhistory does not keep.
+    if (/py_mastercum/i.test(sql) && !this.cumulativeKept) {
       transformed = this.replaceMasterCum(transformed);
       changesMade.push("py_mastercum → aggregated py_payhistory subquery");
+    } else if (/py_mastercum/i.test(sql)) {
+      changesMade.push("py_mastercum kept (holds this month's rows)");
     }
 
     if (changesMade.length > 0) {
@@ -191,7 +198,10 @@ class SeamlessHistoricalWrapper {
         `      Table: py_tempsumm → py_payhistory (alias: ${tableAlias})`,
       );
 
-      // Include ALL amounts (positive, negative, and zero) to match py_tempsumm behavior
+      // Include ALL amounts (positive, negative, and zero) to match py_tempsumm behavior.
+      // When py_mastercum still holds the month (cumulativeKept), the PY02 tax
+      // line comes from py_mastercum.his_taxmth: PAYE is calculated there and
+      // is not saved as a PY02 element in py_payhistory.
       return `(SELECT 
         ${year} as cyear,
         ${month} as pmonth,
@@ -221,7 +231,15 @@ class SeamlessHistoricalWrapper {
         COALESCE(he.Location, '00') as loc
       FROM py_payhistory ph
       LEFT JOIN hr_employees he ON he.Empl_ID = ph.his_empno
-      WHERE ph.his_year = ${year}) ${tableAlias}`;
+      WHERE ph.his_year = ${year}${this.cumulativeKept ? ` AND ph.his_type <> 'PY02'
+      UNION ALL
+      SELECT
+        ${year}, ${month}, 'PY02', 'PY02',
+        0.00, 0.00, CAST(mc.his_taxmth AS DECIMAL(15,2)), 0.00, 0.00,
+        '', COALESCE(he2.Location, '00')
+      FROM py_mastercum mc
+      LEFT JOIN hr_employees he2 ON he2.Empl_ID = mc.his_empno
+      WHERE mc.his_type = ${month} AND mc.his_taxmth <> 0` : ""}) ${tableAlias}`;
       // Removed: AND amtthismth${month} > 0
     });
   }
@@ -265,8 +283,15 @@ class SeamlessHistoricalWrapper {
     const pattern =
       /(\w+\.)?py_wkemployees(?:\s+(?:AS\s+)?(?!WHERE|GROUP|ORDER|LIMIT|HAVING|UNION|JOIN|LEFT|RIGHT|INNER|OUTER|ON|AND|OR|SET|VALUES)(\w+))?/gi;
 
-    return sql.replace(pattern, (match, dbPrefix, alias) => {
+    return sql.replace(pattern, (match, dbPrefix, alias, offset, whole) => {
       const tableAlias = alias || "we";
+
+      // A column reference ("py_wkemployees.location") is not the table: the
+      // table itself became "hr_employees we", so the column is "we.location".
+      // Before this, it turned into "hr_employees we.location" (invalid SQL).
+      if (!alias && whole.charAt(offset + match.length) === ".") {
+        return "we";
+      }
 
       console.log(
         `      Table: py_wkemployees → hr_employees (alias: ${tableAlias})`,
@@ -439,6 +464,7 @@ class SeamlessHistoricalWrapper {
       this.isActive = false;
       this.currentMonth = null;
       this.currentYear = null;
+      this.cumulativeKept = false;
       console.log(`   📍 CURRENT period - wrapper NOT active`);
       console.log(
         `   Queries will use py_masterpayded/py_mastercum directly\n`,
@@ -449,6 +475,11 @@ class SeamlessHistoricalWrapper {
     // Historical period - activate transformation
     this.currentMonth = month;
     this.currentYear = year;
+    this.cumulativeKept = await this.monthKeptInCumulative(
+      year,
+      month,
+      validation.period,
+    );
     this.isActive = true;
     this.queryCount = 0;
     this.transformCount = 0;
@@ -457,6 +488,33 @@ class SeamlessHistoricalWrapper {
     console.log(`   All queries will be transformed to use py_payhistory`);
     console.log(`   Columns: amtthismth${month}, etc.\n`);
     return true;
+  }
+
+  /**
+   * py_mastercum keeps one row per employee per month of the payroll year
+   * (his_type = month; the calculation reads last month's row). For an
+   * earlier month of the current payroll year, those rows hold that month's
+   * PAYE, which py_payhistory has no PY02 line for.
+   */
+  async monthKeptInCumulative(year, month, currentPeriod) {
+    try {
+      if (!currentPeriod) return false;
+      const y = parseInt(year, 10);
+      const m = parseInt(month, 10);
+      if (y !== parseInt(currentPeriod.year, 10) || m >= parseInt(currentPeriod.month, 10)) {
+        return false;
+      }
+      const [rows] = await this.originalQuery(
+        "SELECT COUNT(*) AS n FROM py_mastercum WHERE his_type = ?",
+        [m],
+      );
+      const kept = Number(rows?.[0]?.n || 0) > 0;
+      console.log(`   py_mastercum rows for month ${m}: ${kept ? "yes" : "no"}`);
+      return kept;
+    } catch (err) {
+      console.warn(`   ⚠️ Could not check py_mastercum: ${err.message}`);
+      return false;
+    }
   }
 
   /**
@@ -473,6 +531,7 @@ class SeamlessHistoricalWrapper {
     this.isActive = false;
     this.currentMonth = null;
     this.currentYear = null;
+    this.cumulativeKept = false;
     this.queryCount = 0;
     this.transformCount = 0;
   }

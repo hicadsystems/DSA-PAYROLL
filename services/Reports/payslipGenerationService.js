@@ -500,9 +500,9 @@ class PayslipGenerationService {
         empl_id, dateleft, factory, location, title,
         surname, othername, bankacnumber, bankcode,
         gradelevel, gradetype, nsitfcode, payrollclass,
-        COALESCE(cc.unitdesc, py_wkemployees.location) AS location_name
-      FROM py_wkemployees
-      LEFT JOIN ac_costcentre cc ON cc.unitcode = py_wkemployees.location
+        COALESCE(cc.unitdesc, we.location) AS location_name
+      FROM py_wkemployees we
+      LEFT JOIN ac_costcentre cc ON cc.unitcode = we.location
       WHERE 1=1
     `;
     const params = [];
