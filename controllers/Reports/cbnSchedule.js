@@ -137,6 +137,18 @@ function bankSummary(rows) {
   return [...byBank.values()].map((b) => ({ ...b, amount: round2(b.amount) }));
 }
 
+// "Location: <name>" line under the Excel title, as the other reports show it
+function locationLine(filters) {
+  const name = str(filters.locationName);
+  if (!name) return null;
+  return {
+    richText: [
+      { text: "Location: ", font: { size: 10, italic: true } },
+      { text: name, font: { size: 10, bold: true, italic: true } },
+    ],
+  };
+}
+
 function periodText(filters) {
   const m = MONTHS[(parseInt(filters.month, 10) || 0) - 1] || "";
   return `${m} ${str(filters.year)}`.trim();
@@ -184,7 +196,7 @@ function addScheduleSheet(workbook, exporter, rows, filters, valueDate) {
     "CBN E-PAYMENT SCHEDULE",
     `${cbnConfig.purpose} ${periodText(filters)}`.trim(),
     { year: filters.year, month: filters.month },
-    null,
+    locationLine(filters),
     columns.length,
   );
   exporter.addColumnHeaders(ws, columns, row);
@@ -333,7 +345,7 @@ function addLetterSheet(workbook, exporter, rows, filters) {
 
   // Agency name / title / period, as every other export
   let r = exporter.addHeaderSection(
-    ws, "CBN PAYMENT LETTER", null, { year: filters.year, month: filters.month }, null, columns.length,
+    ws, "CBN PAYMENT LETTER", null, { year: filters.year, month: filters.month }, locationLine(filters), columns.length,
   );
 
   const text = (row, col, value, font = {}) => {
@@ -429,6 +441,7 @@ async function sendPdf(controller, rows, filters, req, res) {
   const now = new Date();
   const templateData = {
     className,
+    locationName: str(filters.locationName),
     producedDate: now.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
     producedTime: now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
     theme: str(cbnConfig.theme) || "#000000",
