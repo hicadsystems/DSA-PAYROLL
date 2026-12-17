@@ -829,7 +829,9 @@
           body: JSON.stringify(userData),
         });
 
-        result = await response.json();
+        result = await response.json().catch(() => ({
+          error: `The server answered ${response.status} ${response.statusText}.`,
+        }));
 
         if (response.ok) {
           showSuccess("User Created! ID: " + result.user_id);
@@ -841,15 +843,12 @@
           emailInput.value = "";
           phoneInput.value = "";
 
-          if (window.personnelManager) {
-            const mgr = window.personnelManager;
-            await (
-              mgr.load ??
-              mgr.loadPersonnelData ??
-              mgr.refresh ??
-              (() => {})
-            )();
-          }
+          // No list refresh here. The success popup moves on to Control
+          // Users, which loads a fresh list. window.personnelManager may still
+          // hold a manager left over from another section (Control Users,
+          // Current Personnel, Enquiry). Calling its method on its own lost
+          // `this`, threw, and the catch below showed "User Creation Failed"
+          // while the success popup was still on screen.
         } else {
           await AlertModal.show({
             type: "error",
@@ -861,12 +860,11 @@
           submitBtn.textContent = "Create User";
         }
       } catch (err) {
-        console.error("Fetch error:", err);
+        console.error("Create user failed:", err);
         await AlertModal.show({
           type: "error",
           title: "User Creation Failed",
-          message:
-            result.error || result.message || "An unknown error occurred.",
+          message: result.error || err.message || "An unknown error occurred.",
         });
         submitBtn.disabled = false;
         submitBtn.textContent = "Create User";

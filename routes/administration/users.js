@@ -440,6 +440,19 @@ router.post("/", verifyToken, requireAdminMenu(...USER_MENUS), async (req, res) 
     res.status(201).json({ message: "✅ User created", user_id });
   } catch (err) {
     console.error("❌ Error creating user:", err);
+    if (err.code === "ER_DUP_ENTRY") {
+      if (err.message.includes("PRIMARY") || err.message.includes("user_id"))
+        return res
+          .status(409)
+          .json({ error: `User ID "${user_id}" already exists.` });
+      if (err.message.includes("email"))
+        return res
+          .status(409)
+          .json({ error: `Email "${email}" is already registered.` });
+      return res
+        .status(409)
+        .json({ error: "A user with this ID or email already exists." });
+    }
     res.status(500).json({ error: "Database error" });
   }
 });

@@ -1,13 +1,22 @@
 const express = require("express");
 const router = express.Router();
 const jwt = require("jsonwebtoken");
+const sessionLock = require("../lib/sessionLock");
+const { isInternalReplay } = require("./asyncExport");
 
 const SECRET = process.env.JWT_SECRET;
 if (!SECRET) {
   throw new Error("JWT_SECRET is not set in environment variables");
 }
 
-const verifyToken = (req, res, next) => {
+/**
+ * verifyToken                refuses a locked session with 423 SESSION_LOCKED
+ *                            (lib/sessionLock.js), except status/progress/
+ *                            download reads of work already running
+ * verifyToken.allowLocked    lets a locked session through (unlock, lock
+ *                            status, sign out)
+ */
+const authenticate = ({ allowLocked }) => (req, res, next) => {
   const bearerHeader = req.headers["authorization"];
   let token = null;
 
@@ -30,6 +39,20 @@ const verifyToken = (req, res, next) => {
       }
       return res.status(401).json({ message: "Invalid token" });
     }
+
+    // Session lock (lock screen)
+    if (!allowLocked) {
+      const locked = sessionLock.lockedEntry(token);
+      if (
+        locked &&
+        !sessionLock.allowedWhileLocked(req) &&
+        !isInternalReplay(req)
+      ) {
+        return res.status(423).json(sessionLock.lockedError(locked));
+      }
+    }
+    req.auth_token = token;
+    req.token_payload = decoded;
 
     // Attach user info to the request object
     req.user_id = decoded.user_id;
@@ -96,5 +119,8 @@ const verifyToken = (req, res, next) => {
     }
   });
 };
+
+const verifyToken = authenticate({ allowLocked: false });
+verifyToken.allowLocked = authenticate({ allowLocked: true });
 
 module.exports = verifyToken;

@@ -1829,30 +1829,7 @@ async function logout() {
   }
 }
 
-// ── Inactivity timeout ─────────────────────────────────────
-var inactivityTimer;
-var INACTIVITY_TIME = 5 * 60 * 1000; // 5 minutes
-
-function resetInactivityTimer() {
-  clearTimeout(inactivityTimer);
-  inactivityTimer = setTimeout(function () {
-    logout();
-  }, INACTIVITY_TIME);
-}
-
-var activityEvents = [
-  "mousedown",
-  "mousemove",
-  "keypress",
-  "scroll",
-  "touchstart",
-  "click",
-];
-
+// Idle time locks the screen instead of signing out (script/session-lock.js).
 document.addEventListener("DOMContentLoaded", async function () {
   window.logout = await logout;
-  resetInactivityTimer();
-  activityEvents.forEach(function (evt) {
-    document.addEventListener(evt, resetInactivityTimer, true);
-  });
 });
