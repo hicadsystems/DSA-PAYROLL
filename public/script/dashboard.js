@@ -641,6 +641,43 @@ function getTimeOfDay() {
   return "Night";
 }
 
+// ── Current display name ─────────────────────────────────────
+// The name inside the token is fixed at login. The server's
+// /auth/users/me/display-name reads hr_employees now, so a rank or name
+// change shows without logging in again. Kept per user, so another
+// person logging in on this browser never sees it.
+const DISPLAY_NAME_KEY = "display_name";
+
+function freshDisplayName(userId) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DISPLAY_NAME_KEY) || "null");
+    return saved && userId && saved.user_id === userId ? saved.full_name : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+async function refreshDisplayName() {
+  const token = localStorage.getItem("token");
+  if (!token) return;
+  try {
+    const res = await fetch("/auth/users/me/display-name", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return;
+    const { user_id, full_name } = await res.json();
+    if (!full_name) return;
+    localStorage.setItem(DISPLAY_NAME_KEY, JSON.stringify({ user_id, full_name }));
+    localStorage.setItem("full_name", full_name);
+    updateGreeting();
+    const headerName = document.getElementById("headerUserName");
+    if (headerName) headerName.textContent = full_name;
+  } catch (e) {
+    console.warn("Could not refresh display name:", e.message);
+  }
+}
+window.refreshDisplayName = refreshDisplayName;
+
 // Get logged-in user from JWT token
 function getLoggedInUser() {
   try {
@@ -661,7 +698,7 @@ function getLoggedInUser() {
 
     return {
       user_id: payload.user_id,
-      full_name: payload.full_name,
+      full_name: freshDisplayName(payload.user_id) || payload.full_name,
       role: payload.role,
       primary_class: payload.primary_class,
       current_class: payload.current_class || payload.primary_class, // ✅ Use current_class from token
@@ -1115,16 +1152,10 @@ class NavigationSystem {
       mainContent.style.opacity = "0";
 
       // Declare helpers and variables BEFORE the template literal
+      // full_name is already "Rank Surname O." (utils/displayName.js on the
+      // server). Splitting it on spaces broke two-word ranks such as "Lt Cdr".
       function formatUserName(fullName) {
-        if (!fullName) return "";
-
-        const [rank = "", firstName = "", lastName = ""] = fullName
-          .trim()
-          .split(/\s+/);
-
-        const lastInitial = lastName ? lastName[0] + "." : "";
-
-        return `${rank}${firstName} ${lastInitial}`.trim();
+        return (fullName || "").trim();
       }
 
       function getCurrentTime12hr() {
@@ -1172,7 +1203,7 @@ class NavigationSystem {
                 </span>
 
               <!-- Name -->
-              <span class="font-bold text-navy">
+              <span id="headerUserName" class="font-bold text-navy">
                 ${formattedName}
               </span>
 
@@ -1736,6 +1767,7 @@ async function getCurrentPayrollPeriod() {
     // Now update greeting with populated classMapping
     updateGreeting();
     updateCurrentTime();
+    refreshDisplayName(); // current rank/name from the server
 
     setInterval(updateCurrentTime, 1000); // Update time every second
     setInterval(updateGreeting, 60000); // Refresh greeting every minute (to catch token updates)

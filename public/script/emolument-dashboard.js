@@ -699,10 +699,38 @@ function getTimeOfDay() {
   return 'Night';
 }
 
+// Current "Rank Surname O." from the server (the token's copy is fixed at
+// login, so a rank or name change would not show until the next login).
+// Kept per user, as on the payroll dashboard.
+function freshDisplayName() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('display_name') || 'null');
+    return saved && user && saved.user_id === user.user_id ? saved.full_name : '';
+  } catch { return ''; }
+}
+
+async function refreshDisplayName() {
+  const token = localStorage.getItem('token');
+  if (!token) return;
+  try {
+    const res = await fetch('/auth/users/me/display-name', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return;
+    const { user_id, full_name } = await res.json();
+    if (!full_name) return;
+    localStorage.setItem('display_name', JSON.stringify({ user_id, full_name }));
+    localStorage.setItem('full_name', full_name);
+    updateGreeting();
+  } catch (e) {
+    console.warn('Could not refresh display name:', e.message);
+  }
+}
+
 function updateGreeting() {
   const el = document.getElementById('emol-greeting');
   if (!el) return;
-  const name = user?.full_name || user?.user_id || 'Officer';
+  const name = freshDisplayName() || user?.full_name || user?.user_id || 'Officer';
   el.textContent = `Good ${getTimeOfDay()} ${name}, welcome to Emolument`;
 }
 
@@ -854,6 +882,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Greeting + time
   updateGreeting();
+  refreshDisplayName(); // current rank/name from the server
   updateTime();
   setInterval(updateTime, 1000);
   setInterval(updateGreeting, 60000);
