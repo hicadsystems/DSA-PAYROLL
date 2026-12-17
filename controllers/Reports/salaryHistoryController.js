@@ -6,6 +6,8 @@
 const BaseReportController = require("../Reports/reportsFallbackController");
 const salaryHistorySvc = require("../../services/Reports/salaryHistoryService");
 const pool = require("../../config/db");
+const companySettings = require("../helpers/companySettings");
+const exportFilename = require("../helpers/exportFilename");
 const fs = require("fs");
 const path = require("path");
 
@@ -236,12 +238,7 @@ class SalaryHistoryController extends BaseReportController {
         "../../templates/salary-history.html",
       );
 
-      const logoPath = "./public/photos/logo.png";
-      let logoDataUrl = "";
-      if (fs.existsSync(logoPath)) {
-        const logoBuffer = fs.readFileSync(logoPath);
-        logoDataUrl = `data:image/png;base64,${logoBuffer.toString("base64")}`;
-      }
+      const logoDataUrl = (await companySettings.getProfile()).logo || "";
 
       const className = await this.getDatabaseNameFromRequest(req);
 
@@ -267,10 +264,9 @@ class SalaryHistoryController extends BaseReportController {
         },
       );
 
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        "attachment; filename=salary_history.pdf",
+      exportFilename.setDownloadHeaders(
+        res,
+        await this.historyFilename(req, mappedData, "pdf"),
       );
       res.send(pdfBuffer);
     } catch (error) {
@@ -295,6 +291,7 @@ class SalaryHistoryController extends BaseReportController {
     try {
       const ExcelJS = require("exceljs");
       const workbook = new ExcelJS.Workbook();
+      const companyName = (await companySettings.getProfile()).name;
 
       mappedData.forEach((emp) => {
         const sheetName = `${emp.numb}`
@@ -312,7 +309,7 @@ class SalaryHistoryController extends BaseReportController {
         // Title block
         ws.mergeCells(1, 1, 1, n + 1);
         Object.assign(ws.getCell("A1"), {
-          value: "DEFENCE SPACE ADMINISTRATION — CENTRAL PAY OFFICE",
+          value: String(companyName || "").toUpperCase(),
           font: { bold: true, size: 12, color: { argb: "FF1E40AF" } },
           alignment: { horizontal: "center" },
         });
@@ -506,13 +503,9 @@ class SalaryHistoryController extends BaseReportController {
         }
       });
 
-      res.setHeader(
-        "Content-Type",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      );
-      res.setHeader(
-        "Content-Disposition",
-        "attachment; filename=salary_history.xlsx",
+      exportFilename.setDownloadHeaders(
+        res,
+        await this.historyFilename(req, mappedData, "xlsx"),
       );
       await workbook.xlsx.write(res);
       res.end();
@@ -594,6 +587,20 @@ class SalaryHistoryController extends BaseReportController {
   // ==========================================================================
   // GET CLASS NAME (same pattern as consolidated controller)
   // ==========================================================================
+  // One employee: name carries the service number. Period: first to last month shown.
+  historyFilename(req, mappedData, ext) {
+    const first = mappedData[0] || {};
+    const periods = first.periods || [];
+    return exportFilename.forRequest(req, {
+      report: "salary_history",
+      filters: { SvcNo: mappedData.length === 1 ? first.numb : "" },
+      period: periods.length
+        ? { from: periods[0], to: periods[periods.length - 1] }
+        : "current",
+      ext,
+    });
+  }
+
   async getDatabaseNameFromRequest(req) {
     const currentDb = req.current_class;
     if (!currentDb) return "OFFICERS";

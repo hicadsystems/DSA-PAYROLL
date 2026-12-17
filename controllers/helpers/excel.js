@@ -1,6 +1,7 @@
 const ExcelJS = require("exceljs");
 const companySettings = require("./companySettings");
-const { setDownloadHeaders } = require("./exportFilename");
+const exportFilename = require("./exportFilename");
+const { setDownloadHeaders } = exportFilename;
 
 // ============================================
 // CONFIGURATION
@@ -663,7 +664,11 @@ async function exportEmployeeChangeHistory(req, res, data, period) {
     });
 
     // Export to response
-    const filename = `employee_change_history_${period.year}_${period.month}.xlsx`;
+    const filename = await exportFilename.forRequest(req, {
+      report: "employee_change_history",
+      period,
+      ext: "xlsx",
+    });
     await exporter.exportToResponse(workbook, res, filename);
   } catch (error) {
     console.error("Export error:", error);
@@ -707,7 +712,11 @@ async function exportSimpleReport(req, res, data, period) {
       sheetName: "Payroll",
     });
 
-    const filename = `payroll_${period.year}_${period.month}.xlsx`;
+    const filename = await exportFilename.forRequest(req, {
+      report: "payroll",
+      period,
+      ext: "xlsx",
+    });
     await exporter.exportToResponse(workbook, res, filename);
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });

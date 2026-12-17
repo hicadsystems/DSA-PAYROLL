@@ -180,7 +180,7 @@ async function generateForClass({ targetDb, payrollclass, empIds, year, month, s
  *   priority "low"  — admin batches (wait their turn, never refused)
  */
 async function renderPdf(employees, { priority = "low" } = {}) {
-  const image = await companySettings.getSettingsFromFile("./public/photos/logo.png");
+  const image = await companySettings.getSettings(); // logo, name and address from the Company Profile
   return reportsController.generateBatchedPDF(
     TEMPLATE,
     employees,

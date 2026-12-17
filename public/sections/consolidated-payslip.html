@@ -548,7 +548,7 @@
           ? `Download ${arr.length} Payslips (${format.toUpperCase()})`
           : "Download PDF";
 
-      fetch("photos/logo.png")
+      fetch(((window.CompanyBranding && CompanyBranding.current()) || {}).logoUrl || 'photos/logo.png')
         .then((r) => r.blob())
         .then(
           (blob) =>
@@ -696,8 +696,8 @@
         <div class="header-wrapper">
           <div class="className">${esc(globals.className)}</div>
           <div class="header">
-            <h1>DEFENCE SPACE ADMINISTRATION</h1>
-            <h2>OBASANJO SPACE CENTRE, ABUJA</h2>
+            <h1>${((window.CompanyBranding && CompanyBranding.current()) || {}).name || 'DEFENCE SPACE ADMINISTRATION'}</h1>
+            <h2>${((window.CompanyBranding && CompanyBranding.current()) || {}).address || 'OBASANJO SPACE CENTRE, ABUJA'}</h2>
           </div>
         </div>
 
@@ -853,7 +853,7 @@
       if (format === "pdf") window.open(url, "_blank");
       const a = document.createElement("a");
       a.href = url;
-      a.download = `consolidated_payslips_${Date.now()}.${format === "pdf" ? "pdf" : "xlsx"}`;
+      a.download = ExportFilename.fromResponse(res, { report: 'consolidated_payslips', ext: format === 'pdf' ? 'pdf' : 'xlsx' });
       document.body.appendChild(a);
       a.click();
       a.remove();

@@ -90,8 +90,8 @@
       />
     </div>
     <div>
-      <h1 class="text-2xl font-bold text-gray-800">
-        DEFENCE SPACE ADMINISTRATION
+      <h1 id="companyNameHeading" class="text-2xl font-bold text-gray-800">
+        Loading...
       </h1>
       <p class="text-gray-500">System File Information</p>
     </div>
@@ -105,6 +105,24 @@
 
   <!-- Info Grid -->
   <form id="systemForm" class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <!-- Company Name (shown on every report, export, page header and the login screen) -->
+    <div
+      class="bg-white shadow rounded-lg p-4 hover:shadow-md transition md:col-span-2 lg:col-span-2"
+    >
+      <dt class="text-sm font-medium text-gray-500">Company Name</dt>
+      <dd id="companyNameDisplay" class="text-lg font-semibold text-gray-800">
+        Loading...
+      </dd>
+      <input
+        id="companyNameInput"
+        name="comp_name"
+        type="text"
+        maxlength="150"
+        required
+        class="hidden w-full border rounded px-2 py-1 mt-2"
+      />
+    </div>
+
     <!-- Code -->
     <div class="bg-white shadow rounded-lg p-4 hover:shadow-md transition">
       <dt class="text-sm font-medium text-gray-500">Code</dt>
@@ -323,39 +341,40 @@
       </div>
 
       <!-- Processing Month -->
-      <div class="bg-white shadow rounded-lg p-4 hover:shadow-md transition">
-        <dt class="text-sm font-medium text-gray-500">Processing Month</dt>
+      <!-- Read-only: follows the payroll period and moves at month-end -->
+      <div
+        class="bg-white shadow rounded-lg p-4 hover:shadow-md transition"
+        title="Follows the payroll processing period; changes at month-end"
+      >
+        <dt class="text-sm font-medium text-gray-500">
+          Processing Month
+          <span class="text-xs text-gray-400">(set by month-end)</span>
+        </dt>
         <dd
           id="processingMonthDisplay"
+          data-readonly="true"
           class="text-lg font-semibold text-gray-800"
         >
           Loading...
         </dd>
-        <input
-          id="processingMonthInput"
-          name="processmonth"
-          type="number"
-          min="1"
-          max="12"
-          class="hidden w-full border rounded px-2 py-1 mt-2"
-        />
       </div>
 
       <!-- Processing Year -->
-      <div class="bg-white shadow rounded-lg p-4 hover:shadow-md transition">
-        <dt class="text-sm font-medium text-gray-500">Processing Year</dt>
+      <div
+        class="bg-white shadow rounded-lg p-4 hover:shadow-md transition"
+        title="Follows the payroll processing period; changes at month-end"
+      >
+        <dt class="text-sm font-medium text-gray-500">
+          Processing Year
+          <span class="text-xs text-gray-400">(set by month-end)</span>
+        </dt>
         <dd
           id="processingYearDisplay"
+          data-readonly="true"
           class="text-lg font-semibold text-gray-800"
         >
           Loading...
         </dd>
-        <input
-          id="processingYearInput"
-          name="Processyear"
-          type="number"
-          class="hidden w-full border rounded px-2 py-1 mt-2"
-        />
       </div>
     </div>
 
@@ -638,6 +657,12 @@
 
       // Update originalData to reflect the new logo
       originalData.company_image = base64Image;
+      if (
+        window.CompanyBranding &&
+        typeof window.CompanyBranding.refresh === "function"
+      ) {
+        window.CompanyBranding.refresh();
+      }
 
       // Show success notification
       const notification = document.createElement("div");
@@ -748,6 +773,10 @@
       await loadCompanyLogo();
 
       // Populate display fields
+      document.getElementById("companyNameHeading").textContent =
+        data.comp_name || "Company Profile";
+      document.getElementById("companyNameDisplay").textContent =
+        data.comp_name || "N/A";
       document.getElementById("codeDisplay").textContent =
         data.comp_code || "N/A";
       document.getElementById("townDisplay").textContent = data.town || "N/A";
@@ -787,6 +816,7 @@
       }
 
       // Populate input fields
+      document.getElementById("companyNameInput").value = data.comp_name || "";
       document.getElementById("codeInput").value = data.comp_code || "";
       document.getElementById("townInput").value = data.town || "";
       document.getElementById("stateInput").value = data.state || "";
@@ -805,10 +835,6 @@
       document.getElementById("independentMonthlyTaxInput").value =
         data.mthly_tax || "Yes";
       document.getElementById("linkToHRInput").value = data.hrlink || "Yes";
-      document.getElementById("processingMonthInput").value =
-        data.processmonth || "";
-      document.getElementById("processingYearInput").value =
-        data.Processyear || "";
       document.getElementById("retirementAgeInput").value =
         data.retireage || "";
       document.getElementById("notesInput").value = data.notes || "";
@@ -827,7 +853,7 @@
     formActions.classList.toggle("hidden", !isEditing);
 
     form
-      .querySelectorAll("dd")
+      .querySelectorAll("dd:not([data-readonly])")
       .forEach((el) => el.classList.toggle("hidden", isEditing));
     form
       .querySelectorAll("input, textarea, select")
@@ -882,15 +908,23 @@
       const formData = new FormData(form);
       let formValues = Object.fromEntries(formData.entries());
 
+      if (!String(formValues.comp_name || "").trim()) {
+        throw new Error("Company name cannot be empty");
+      }
+
       // Merge form values with fresh data, preserving image and system fields
       let data = {
         ...fetchResult.data,
         ...formValues,
       };
 
-      // Remove fields that shouldn't be modified
+      // Remove fields that shouldn't be modified (the processing period
+      // follows month-end; the logo is saved by its own upload)
       delete data.Id;
       delete data.datecreated;
+      delete data.processmonth;
+      delete data.Processyear;
+      delete data.company_image;
 
       // Clean the data to handle empty numeric fields
       data = cleanDataForUpdate(data);
@@ -923,6 +957,19 @@
             </div>
             <p class="mt-4 text-green-600 font-semibold">Changes Saved!</p>
           </div>`;
+
+        // Company name / address / logo are shown across the app: refresh them
+        const savedName = document
+          .getElementById("companyNameInput")
+          .value.trim();
+        document.getElementById("companyNameHeading").textContent =
+          savedName || "Company Profile";
+        if (
+          window.CompanyBranding &&
+          typeof window.CompanyBranding.refresh === "function"
+        ) {
+          window.CompanyBranding.refresh();
+        }
 
         // Update display fields
         form.querySelectorAll("input, textarea, select").forEach((input) => {

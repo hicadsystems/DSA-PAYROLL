@@ -8,6 +8,8 @@ const path = require("path");
 const pool = require("../../config/db"); // mysql2 pool
 const verifyToken = require("../../middware/authentication");
 const config = require("../../config");
+const companySettings = require("../../controllers/helpers/companySettings");
+const exportFilename = require("../../controllers/helpers/exportFilename");
 
 const router = express.Router();
 
@@ -160,6 +162,15 @@ function normalizeDate(dateStr) {
   const s = dateStr.trim();
   // expects yyyymmdd
   return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+}
+
+// Payroll period (py_stdrate BT05) for the result file name
+async function currentPayrollPeriod(company) {
+  try {
+    const [rows] = await pool.query("SELECT ord, mth FROM py_stdrate WHERE type = 'BT05' LIMIT 1");
+    if (rows && rows[0]) return { year: rows[0].ord, month: rows[0].mth };
+  } catch (e) {}
+  return company ? { year: company.processYear, month: company.processMonth } : null;
 }
 
 router.post("/", verifyToken, upload.single("file"), async (req, res) => {
@@ -403,6 +414,7 @@ router.post("/", verifyToken, upload.single("file"), async (req, res) => {
     }
 
     // Create workbook and worksheet
+    const company = await companySettings.getProfile();
     const workbook = new ExcelJS.Workbook();
     for (const [sheetName, records] of Object.entries(recordsBySheet)) {
       if (!records.length) continue;
@@ -413,7 +425,7 @@ router.post("/", verifyToken, upload.single("file"), async (req, res) => {
       // Add main header - Row 1
       worksheet.mergeCells("A1:F1");
       const mainHeader = worksheet.getCell("A1");
-      mainHeader.value = "DEFENCE SPACE ADMINISTRATION";
+      mainHeader.value = company.name;
       mainHeader.font = {
         name: "Arial",
         size: 13,
@@ -434,7 +446,7 @@ router.post("/", verifyToken, upload.single("file"), async (req, res) => {
       // Add sub header - Row 2
       worksheet.mergeCells("A2:F2");
       const subHeader = worksheet.getCell("A2");
-      subHeader.value = "OBASANJO SPACE CENTRE, ABUJA";
+      subHeader.value = company.address;
       subHeader.font = {
         name: "Arial",
         size: 11,
@@ -548,7 +560,11 @@ router.post("/", verifyToken, upload.single("file"), async (req, res) => {
       message: "Batch adjustment upload completed",
       summary: results,
       file: {
-        filename: "pay_head-adjustments.xlsx",
+        filename: await exportFilename.forRequest(req, {
+          report: "pay_head_adjustments",
+          period: await currentPayrollPeriod(company),
+          ext: "xlsx",
+        }),
         data: buffer.toString("base64"),
         mimetype:
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -725,13 +741,9 @@ router.get("/template", verifyToken, async (req, res) => {
   const buffer = await workbook.xlsx.writeBuffer();
 
   // Send file
-  res.setHeader(
-    "Content-Disposition",
-    "attachment; filename=payment-Adjustments_template.xlsx",
-  );
-  res.setHeader(
-    "Content-Type",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  exportFilename.setDownloadHeaders(
+    res,
+    exportFilename.build({ report: "payment_adjustments_template", ext: "xlsx" }),
   );
   res.send(buffer);
 });

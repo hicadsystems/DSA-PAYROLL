@@ -330,6 +330,7 @@
       window.pfaCurrentFormat = format;
       window.pfaCurrentMonth = pfaMonth.value;
       window.pfaCurrentYear = year;
+      window.pfaCurrentFilename = ExportFilename.fromResponse(response, { report: 'nsitf_report', period: { year: window.pfaCurrentYear, month: window.pfaCurrentMonth }, ext: (window.pfaCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('pfaPreviewIframe');
       const dlBtn = document.getElementById('pfaDownloadPreviewBtn');
@@ -385,7 +386,7 @@
     const url = window.URL.createObjectURL(window.pfaCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `pfa_report_${window.pfaCurrentMonth}_${window.pfaCurrentYear}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.pfaCurrentFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();

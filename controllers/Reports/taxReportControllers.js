@@ -1,6 +1,7 @@
 const BaseReportController = require('../Reports/reportsFallbackController');
 const taxReportService = require('../../services/Reports/taxReportServices');
 const companySettings = require('../helpers/companySettings');
+const exportFilename = require('../helpers/exportFilename');
 const ExcelJS = require('exceljs');
 //const jsreport = require('jsreport-core')();
 const fs = require('fs');
@@ -36,7 +37,7 @@ class TaxReportController extends BaseReportController {
       console.log('Tax Report Sample row:', data[0]); // DEBUG
 
       if (format === 'excel') {
-        return this.generateTaxReportExcel(data, res, filters.summaryOnly);
+        return this.generateTaxReportExcel(data, res, filters.summaryOnly, req);
       } else if (format === 'pdf') {
         return this.generateTaxReportPDF(data, req, res);
       }
@@ -118,7 +119,7 @@ class TaxReportController extends BaseReportController {
   // ==========================================================================
   // EXCEL GENERATION
   // ==========================================================================
-  async generateTaxReportExcel(data, res, isSummary = false) {
+  async generateTaxReportExcel(data, res, isSummary = false, req = {}) {
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('Tax Report');
 
@@ -346,8 +347,7 @@ class TaxReportController extends BaseReportController {
       worksheet.getColumn('K').alignment = { horizontal: 'right' };
     }
 
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', 'attachment; filename=tax_report.xlsx');
+    exportFilename.setDownloadHeaders(res, await this.taxFilename(req, data, isSummary, 'xlsx'));
 
     await workbook.xlsx.write(res);
     res.end();
@@ -384,7 +384,7 @@ class TaxReportController extends BaseReportController {
       const templateContent = fs.readFileSync(templatePath, 'utf8');
 
       //Load image
-      const image = await companySettings.getSettingsFromFile('./public/photos/logo.png');
+      const image = await companySettings.getSettings();
       
       const templateData = {
         data: data,
@@ -411,10 +411,7 @@ class TaxReportController extends BaseReportController {
         }
       );
 
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', 
-        `attachment; filename=tax_report_${data[0]?.month || 'report'}_${data[0]?.year || 'report'}.pdf`
-      );
+      exportFilename.setDownloadHeaders(res, await this.taxFilename(req, data, isSummary, 'pdf'));
       res.send(pdfBuffer);
 
     } catch (error) {
@@ -452,6 +449,16 @@ class TaxReportController extends BaseReportController {
   getMonthName(month) {
     const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     return months[month - 1] || '';
+  }
+
+  taxFilename(req, data, isSummary, ext) {
+    const q = (req && req.query) || {};
+    return exportFilename.forRequest(req, {
+      report: isSummary ? 'tax_summary' : 'tax_report',
+      filters: { State: q.tax_state },
+      period: { year: data[0]?.year || q.year, month: data[0]?.month || q.month },
+      ext,
+    });
   }
 
   async getDatabaseNameFromRequest(req) {

@@ -5,6 +5,8 @@ const verifyToken = require('../../../middware/authentication');
 //const puppeteer = require('puppeteer'); 
 // PDFs go through the app's one shared Chromium and its app-wide limit (lib/pdfGate.js).
 const chromiumPdfGenerator = require('../../../lib/chromiumPdfGenerator');
+const companySettings = require('../../../controllers/helpers/companySettings');
+const exportFilename = require('../../../controllers/helpers/exportFilename');
 
 // Utility to format currency (copied from your frontend)
 const formatCurrency = (amount) => {
@@ -57,6 +59,8 @@ router.get('/report/pdf', verifyToken, async (req, res) => {
         const dateStr = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()}`;
         const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
         const fullName = req.user_fullname || "System User"; // Get name from token payload
+        const profile = await companySettings.getProfile();
+        const companyName = String(profile.name || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
         const htmlContent = `
         <!DOCTYPE html>
@@ -153,6 +157,7 @@ router.get('/report/pdf', verifyToken, async (req, res) => {
             </head>
             <body>
                 <div class="report-header">
+                    <div class="report-title">${companyName}</div>
                     <div class="report-title">Payment/Deduction Report</div>
                     <div class="date-time">Generated on: ${dateStr} at ${timeStr}</div>
                 </div>
@@ -211,8 +216,7 @@ router.get('/report/pdf', verifyToken, async (req, res) => {
         }, { timeout: 120000 });
 
         // 4. STREAM PDF TO CLIENT
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename=payment_report_${dateStr}.pdf`);
+        exportFilename.setDownloadHeaders(res, await exportFilename.forRequest(req, { report: 'payment_deduction', period: 'current', ext: 'pdf' }));
         res.send(pdfBuffer);
 
     } catch (error) {

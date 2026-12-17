@@ -75,7 +75,43 @@ function buildExportFilename(opts) {
 async function forRequest(req, opts = {}) {
   const o = { ...opts };
   if (o.payrollClass === undefined) o.payrollClass = await getPayrollClassName(req);
+  if (o.period === "current") o.period = await currentPeriod();
   return shared.build(o);
+}
+
+/**
+ * Processing month/year from the Company Profile, for reports that have no
+ * period filter of their own (listings, audit checks). Falls back to today.
+ * forRequest() accepts period: "current" as a shorthand for this.
+ */
+async function currentPeriod() {
+  try {
+    const p = await companySettings.getProfile();
+    if (p && p.processYear && p.processMonth) return { year: p.processYear, month: p.processMonth };
+  } catch (_) {}
+  const d = new Date();
+  return { year: d.getFullYear(), month: d.getMonth() + 1 };
+}
+
+/**
+ * Turn request values into name filters: pickFilters(req.query, { Location: "location",
+ * Bank: ["bank", "bankName"] }) -> { Location: <first non-empty value>, Bank: ... }.
+ * Empty / "All" values are dropped later by build().
+ */
+function pickFilters(source, map) {
+  const out = {};
+  if (!source || !map) return out;
+  Object.keys(map).forEach((label) => {
+    const keys = Array.isArray(map[label]) ? map[label] : [map[label]];
+    for (const k of keys) {
+      const v = source[k];
+      if (v !== undefined && v !== null && String(v).trim() !== "") {
+        out[label] = v;
+        break;
+      }
+    }
+  });
+  return out;
 }
 
 /** Content-Disposition value safe for any file name. */
@@ -97,6 +133,8 @@ module.exports = {
   buildExportFilename,
   build: buildExportFilename,
   forRequest,
+  currentPeriod,
+  pickFilters,
   formatPeriod: shared.formatPeriod,
   getPayrollClassName,
   contentDisposition,

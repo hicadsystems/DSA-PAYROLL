@@ -1,6 +1,7 @@
 const rangePaymentServices = require('../../services/audit-trail/rangePaymentServices');
 const BaseReportController = require('../Reports/reportsFallbackController')
 const companySettings = require('../helpers/companySettings');
+const exportFilename = require('../helpers/exportFilename');
 const { GenericExcelExporter } = require('../helpers/excel');
 const ExcelJS = require('exceljs');
 const pool = require('../../config/db');
@@ -45,6 +46,31 @@ class RangePaymentController extends BaseReportController {
     return finalName;
   }
 
+
+  // Same name for the Excel and PDF variants (they differ only in ext).
+  // Single class: payments_by_bank_summary_in_range / payments_by_bank_detailed_in_range;
+  // all classes: payments_by_bank_in_range.
+  _inRangeFilename(req, data, filters, amountRange, ext) {
+    const isMultiClass = filters.allClasses === 'true' || filters.allClasses === true;
+    const isSummary = filters.summaryOnly === 'true' || filters.summaryOnly === true;
+    const report = isMultiClass
+      ? 'payments_by_bank_in_range'
+      : isSummary
+        ? 'payments_by_bank_summary_in_range'
+        : 'payments_by_bank_detailed_in_range';
+    const first = !isMultiClass && data && data[0] ? data[0] : {};
+    const opts = {
+      report,
+      filters: {
+        Bank: filters.bankName,
+        Range: amountRange ? `${amountRange.min}-${amountRange.max}` : '',
+      },
+      period: { year: filters.year || first.year, month: filters.month || first.month },
+      ext,
+    };
+    if (isMultiClass) opts.payrollClass = filters.specificClass || 'All Classes';
+    return exportFilename.forRequest(req, opts);
+  }
 
   async generatePaymentsByBankInRange(req, res) {
     try {
@@ -109,6 +135,7 @@ class RangePaymentController extends BaseReportController {
       }
 
       const exporter = new GenericExcelExporter();
+      await exporter.loadCompany(); // company name for the sheet headers
       const isMultiClass = filters.allClasses === 'true' || filters.allClasses === true;
       const isSummary = filters.summaryOnly === 'true' || filters.summaryOnly === true;
 
@@ -163,8 +190,7 @@ class RangePaymentController extends BaseReportController {
         }
 
         // CHANGE: Update filename to reflect in-range report
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', `attachment; filename=payments_by_bank_in_range_${amountRange.min}_to_${amountRange.max}.xlsx`);
+        exportFilename.setDownloadHeaders(res, await this._inRangeFilename(req, data, filters, amountRange, 'xlsx'));
         await workbook.xlsx.write(res);
         res.end();
 
@@ -192,8 +218,7 @@ class RangePaymentController extends BaseReportController {
             amountRange  // NEW PARAMETER
           );
 
-          res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-          res.setHeader('Content-Disposition', `attachment; filename=payments_by_bank_summary_in_range_${amountRange.min}_to_${amountRange.max}.xlsx`);
+          exportFilename.setDownloadHeaders(res, await this._inRangeFilename(req, data, filters, amountRange, 'xlsx'));
           await workbook.xlsx.write(res);
           res.end();
 
@@ -214,8 +239,7 @@ class RangePaymentController extends BaseReportController {
             amountRange  // NEW PARAMETER
           );
 
-          res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-          res.setHeader('Content-Disposition', `attachment; filename=payments_by_bank_detailed_in_range_${amountRange.min}_to_${amountRange.max}.xlsx`);
+          exportFilename.setDownloadHeaders(res, await this._inRangeFilename(req, data, filters, amountRange, 'xlsx'));
           await workbook.xlsx.write(res);
           res.end();
         }
@@ -567,7 +591,7 @@ class RangePaymentController extends BaseReportController {
       const templatePath = path.join(__dirname, '../../templates/range-payments.html');
       const templateContent = fs.readFileSync(templatePath, 'utf8');
 
-      const image = await companySettings.getSettingsFromFile('./public/photos/logo.png');
+      const image = await companySettings.getSettings();
 
       const isMultiClass = filters.allClasses === 'true' || filters.allClasses === true;
       const isSummary = filters.summaryOnly === 'true' || filters.summaryOnly === true;
@@ -694,8 +718,7 @@ class RangePaymentController extends BaseReportController {
         }        
       );
 
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename=payments_by_bank_in_range_${amountRange.min}_to_${amountRange.max}.pdf`);
+      exportFilename.setDownloadHeaders(res, await this._inRangeFilename(req, data, filters, amountRange, 'pdf'));
       res.send(pdfBuffer);
 
     } catch (error) {

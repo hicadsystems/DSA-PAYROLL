@@ -256,7 +256,7 @@
     const url = window.URL.createObjectURL(window.changeHistCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `employee_changes_${window.changeHistCurrentFromPeriod}_${window.changeHistCurrentToPeriod}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.changeHistCurrentFilename;
     document.body.appendChild(a); a.click(); a.remove();
     window.URL.revokeObjectURL(url);
     document.getElementById('changeHistSuccessMessage').textContent = 'Report downloaded successfully!';
@@ -301,6 +301,7 @@
       window.changeHistCurrentFormat = exportFormat;
       window.changeHistCurrentFromPeriod = `${fromYear}${fromMonth}`;
       window.changeHistCurrentToPeriod = `${toYear}${toMonth}`;
+      window.changeHistCurrentFilename = ExportFilename.fromResponse(response, { report: 'employee_changes', period: { from: window.changeHistCurrentFromPeriod, to: window.changeHistCurrentToPeriod }, ext: (window.changeHistCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('changeHistPreviewIframe');
       const dlBtn = document.getElementById('changeHistDownloadPreviewBtn');

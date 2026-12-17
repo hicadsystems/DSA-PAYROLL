@@ -270,7 +270,7 @@
       const url = window.URL.createObjectURL(window.inputVarCurrentBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `variation_input_report.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+      a.download = window.inputVarCurrentFilename;
       document.body.appendChild(a); a.click(); a.remove();
       window.URL.revokeObjectURL(url);
       hasGenerated = true;
@@ -292,6 +292,7 @@
 
         window.inputVarCurrentBlob = blob;
         window.inputVarCurrentFormat = format;
+        window.inputVarCurrentFilename = ExportFilename.fromResponse(response, { report: 'input_variable', ext: (window.inputVarCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
         const iframe = document.getElementById('inputVarPreviewIframe');
         const dlBtn = document.getElementById('inputVarDownloadPreviewBtn');

@@ -390,6 +390,7 @@
       window.earningsCurrentFormat = format;
       window.earningsCurrentMonth = month;
       window.earningsCurrentYear = year;
+      window.earningsCurrentFilename = ExportFilename.fromResponse(response, { report: 'earnings_deductions', period: { year: window.earningsCurrentYear, month: window.earningsCurrentMonth }, ext: (window.earningsCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('earningsPreviewIframe');
       const dlBtn = document.getElementById('earningsDownloadPreviewBtn');
@@ -445,7 +446,7 @@
     const url = window.URL.createObjectURL(window.earningsCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `earnings_deductions_${window.earningsCurrentMonth}_${window.earningsCurrentYear}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.earningsCurrentFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();

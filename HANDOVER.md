@@ -1,9 +1,11 @@
 # Handover: Company Profile branding and export file names
 
 Branch: `cleanup/company-profile-filenames` in NAVY-PAYROLL, DIA-PAYROLL and DSA-PAYROLL.
-This file is identical in all three repositories. Work is partly done and has NOT been run against a
-database. Nothing here has been merged. Do not merge until the remaining items below are finished and
-tested on a real database (merging master deploys NAVY and DIA to the live server).
+This file is identical in all three repositories. The work is done in all three (section 3 lists the few
+things left) but has NOT been run against a database. Nothing here has been merged. Do not merge until it
+has been tested on a copy of each database (merging master deploys NAVY and DIA to the live server).
+Merge order across the three cleanup branches: historical-reports, then lock-screen-unsaved-warning,
+then this one.
 
 ## 1. The task
 
@@ -41,116 +43,68 @@ sanitised, names are kept short, and server and browser names agree.
 
 ## 3. Status by repository
 
-### NAVY-PAYROLL - most advanced
+All three repositories now have the same changes. Everything below is syntax-checked only; nothing has
+been run against a database or opened in a browser (see section 5).
 
-Done (all files below pass `node` require/syntax checks with a stubbed DB; all templates compile):
-- Shared pieces in section 2, all of them.
+### Done in NAVY, DIA and DSA
+
+- Shared pieces in section 2.
 - `public/sections/company-profile.html`: Company Name field (editable, required), heading shows the saved
-  name, Processing Month/Year shown read-only "(set by month-end)", period/logo not sent on save,
-  branding refreshed after save and after a logo upload.
-- Server call sites converted to the profile and/or the filename helper: `config/cbn-schedule.js`,
-  `controllers/Reports/cbnSchedule.js`, `controlSheetController.js`, `reportsControllers.js` (partly - see
-  below), `controllers/audit-trail/*` (changesPersonnelDetails, duplicateAccno, inputVariation,
-  rangePayment, varianceAnalysis), `controllers/payroll-calculations/calculationReports.js`,
-  `controllers/helpers/excel.js` bottom helpers, `routes/administration/irregular-oneoff/oneoff-reports.js`,
-  `routes/data-entry/payHeadAdjustments.js`, `routes/file-upload-helper/{inputDocumentationUpload,
-  paydedUpload,personnelUpload,salaryscaleupload,variationUpload}.js`.
-- Browser branding: script tags added to `dashboard.html`, `user-dashboard.html`, `index.html`,
-  `personnel-login.html`, `personnel-user-login.html`, `otp-verify.html`, `set-password.html`,
-  `reset-password.html`, `pages/emolument-admin.html`, `pages/emolument-form.html`,
-  `pages/emolument-personnel.html`, `pages/ship-dashboard.html`; logos/names marked with `data-company-*`;
-  the print headers built in JS in these sections now use `CompanyBranding.current()` with the old text
-  as fallback: bank-details, command, consolidated-payslip, cumulative-payroll, department,
-  fixed-amount-rank, individual-payment-input, input-documentation, local-government, mutually-exclusive,
-  one-off-fixed-amount, pay-element-description, pay-slips, payments-deductions-upload,
-  payments-deductions, pension-fund-administrator, report-requirement-setup, salary-history,
-  salary-scale-information, state-codes, tax-table-information, variation-payments;
-  `public/script/emolument-dashboard.js`.
-
-NOT done in NAVY:
-- Hard-coded name/address/logo still in:
-  - `controllers/Reports/salarySummaryController.js:183` title `NIGERIAN NAVY - SALARY SUMMARY REPORT`
-  - `controllers/Reports/staffListingControllers.js:121`, `personnelReportController.js:169,365`,
-    `emolumentReportController.js:169,365`, `oldPersonnelReportsController.js:196`,
-    `nsitfReportController.js:201,265` - `NIGERIAN NAVY - ...` titles (drop the prefix where the
-    GenericExcelExporter already prints the name in row 1; else use `p.name.toUpperCase()`)
-  - `controllers/Reports/salaryHistoryController.js:162` (reads logo.png from disk), `:229` (name text)
-  - `controllers/Reports/payrollRegisterController.js:265` (logo.png from disk)
-  - `controllers/utilities/consolidatedPayslip.js:193` (logo.png), `:562,569` (name/address rows)
-  - `routes/user-dashboard/payslips/adminpayslip.js:565`, `userpayslip.js:416` (logo.png from disk;
-    also pass companyName/companyAddress into the payslip template root data)
-  - `routes/user-dashboard/emolument/report-excel.helper.js:60`,
-    `form-reports/reports.controller.js:179` (`NIGERIAN NAVY - ...` titles),
-    `form/form-download.controller.js:27` (logo path - fine if it goes through getSettingsFromFile)
-  - `routes/user-dashboard/emolument/admin/{personnel,commission,ship-users}-template.js` A1 text
-    `NIGERIAN NAVY E-EMOLUMENT`: check `admin.routes.js` (comment at line ~141) - its upload parser may
-    look for this title row; make the parser tolerant (match `/E-EMOLUMENT/`) before changing the text.
-  - Browser: `public/pages/user-payslip.html` (payslip HTML string with name/address, `fetch('photos/logo.png')`),
-    `public/pages/emolument-form.html`, `public/emolument-sections/admin/ships.html`,
-    `public/emolument-sections/personnel/home.html`, `public/ship-sections/{cpo,do,fo}/reports.html`,
-    `public/ship-sections/cpo/home.html`, `public/script/emolument-reports.js`.
-  - Calls `companySettings.getSettingsFromFile('./public/photos/logo.png')` remain in many controllers;
-    they are correct now (DB-backed), they can be simplified to `getSettings()` at leisure.
-- Server download names still hard-coded (convert with `exportFilename.forRequest` +
-  `setDownloadHeaders` or `exportToResponse(workbook, res, name)`):
-  `controllers/Reports/{emolumentReport(2),nhfReport(1),nsitfReport(3),oldPersonnelReports(1),
-  payrollRegister(1),personnelReport(2),reconciliation(1),salaryHistory(2),salarySummary(2),
-  staffListing(2),taxReport(2)}Controller(s).js`, the rest of `reportsControllers.js` (check every
-  `Content-Disposition`), `controllers/file-update/{inputVariable,personnelData}.js` (2 each),
-  `controllers/utilities/consolidatedPayslip.js` (2), `routes/helpers/puppeteer-gen-reports/paydedReport.js`,
-  `routes/user-dashboard/emolument/admin/{admin.routes(3),form-listing.controller,ship-users-report.controller}.js`,
-  `routes/user-dashboard/emolument/{form-reports/reports.controller(2),form/form-download.controller,
-  report-excel.helper,reports/progress-report.controller,system/ships-report.controller}.js`,
-  `routes/user-dashboard/payslips/{adminpayslip(2),userpayslip}.js`, `routes/utilities/ippis-payment.js`.
-  Leave as they are: `routes/utilities/backup-db.js` (database backup), `routes/user-dashboard/email/*`
-  (e-mail attachments).
-- Browser download names: none of the `a.download` sites are converted yet (about 55, list with
-  `grep -rn "\.download\s*=\|setAttribute(['\"]download\|XLSX.writeFile" public`). Pattern:
-  `a.download = ExportFilename.fromResponse(response, { report: '<same name as server>', filters: {...}, period: {year, month}, ext })`.
-  Also `public/script/report-format.js` `filenameFrom()` and `public/script/emolument-reports.js`.
-  Skip `public/sections/database-backup.html`.
-- `templates/password-reset-*.html` still say `NNCPO` (Navy Central Pay Office short name) in the
-  header/sender; decide whether that should become `{{COMPANY_CODE}}`.
-
-### DIA-PAYROLL and DSA-PAYROLL - core ported, call sites not started
-
-Done (same code as NAVY unless noted; syntax-checked; templates compile):
-- `controllers/helpers/companySettings.js` (fallbacks: DIA = "DEFENCE INTELLIGENCE AGENCY" /
-  "ASOKORO - ABUJA - DEFENCE INTELIGENCE AGENCY" / code DIA; DSA = "DEFENCE SPACE ADMINISTRATION" /
-  "OBASANJO SPACE CENTRE, ABUJA" / code DSA), `controllers/helpers/exportFilename.js`,
-  `public/script/export-filename.js`, `public/script/company-branding.js`.
-- `controllers/Reports/reportsFallbackController.js`, `controllers/helpers/excel.js` (class part),
-  `routes/administration/companyProfile.js`, `routes/administration/monthendProcessing.js`
-  (comp_code check + period sync), `routes/refrence-tables/overtime.js`,
-  `services/file-update/masterFileUpdate.js`, `server.js` (CORS exposed header),
-  `routes/auth/unifiedLogin.js` + `templates/password-reset-{link,otp}.html` footer,
-  all `templates/*.html` headers and logo (`@root`).
-
-NOT done in DIA and DSA:
-- `public/sections/company-profile.html` (DIA/DSA versions are formatted differently from NAVY; apply the
-  same changes by hand: add the Company Name field `name="comp_name"`, give the `<h1>` an id and fill it
-  from `data.comp_name`, remove the `processmonth`/`Processyear` inputs and mark their `<dd>` with
-  `data-readonly`, change the edit toggle to `dd:not([data-readonly])`, delete
-  `processmonth`/`Processyear`/`company_image` from the saved object, call `CompanyBranding.refresh()`
-  after save and after logo upload). Until this is done the PUT route simply ignores the period fields,
-  so nothing breaks, but the name cannot be edited from the page.
-- Browser host pages: add `script/export-filename.js` and `script/company-branding.js` to
-  `dashboard.html`, `user-dashboard.html`, login pages and `pages/*.html`, and mark logos/names with
-  `data-company-*` (`public/index.html`, `dashboard.html`, `user-dashboard.html`, `personnel-login.html`,
-  `personnel-user-login.html`, `otp-verify.html`, `set-password.html`, `reset-password.html`).
-- Print headers built in JS in the same ~22 sections as NAVY (bank-details, command, ...,
-  `title.html` exists in DIA/DSA too), `public/pages/user-payslip.html`, `input-documentation.html`,
-  `salary-history.html`.
-- Server call sites (branding + names), about 34 (DIA) / 35 (DSA) files: `controllers/Reports/*`,
-  `controllers/audit-trail/*`, `controllers/file-update/{inputVariable,personnelData}.js`,
-  `controllers/payroll-calculations/calculationReports.js` (hard-coded company config),
-  `controllers/utilities/consolidatedPayslip.js` (DSA), `controllers/helpers/excel.js` bottom helpers,
-  `config/cbn-schedule.js` (reads `new GenericExcelExporter().config.company` at load time, which is now
-  only the fallback: read `companySettings.getProfile()` at render time instead, as done in NAVY's
-  `config/cbn-schedule.js` + `controllers/Reports/cbnSchedule.js`),
+  name, Processing Month/Year shown read-only (set by month-end), period and logo not sent on save,
+  branding refreshed after save and after a logo upload. (DIA/DSA ported by hand; their file is formatted
+  differently from NAVY.)
+- Page branding: `export-filename.js` and `company-branding.js` loaded in `dashboard.html` and
+  `user-dashboard.html`; `company-branding.js` in `index.html` and the login, OTP, set-password and
+  reset-password pages (NAVY also in `pages/emolument-*.html` and `pages/ship-dashboard.html`). Logos are
+  marked `data-company-logo`; the page title follows the agency code (`{code} Payroll`).
+- Print headers and print-window watermarks built in JS (about 22 sections per repo, plus
+  `input-documentation.html`, `pay-slips.html`, `salary-history.html`, `consolidated-payslip.html`) use
+  `CompanyBranding.current()` with the old text and `photos/logo.png` as fallback. The documentation
+  preview turns the profile logo into an absolute URL so the preview frame can load it.
+- `public/pages/user-payslip.html`: payslip header name, address and logo from the profile; single,
+  batch and preview downloads take the server's file name.
+- Server: every report, upload template, payslip and utility download is named with
+  `exportFilename.forRequest()` and sent with `setDownloadHeaders()` or `exportToResponse()`; every
+  hard-coded agency name/address in titles and Excel headers reads the profile. Includes
+  `controllers/Reports/*`, `controllers/audit-trail/*`, `controllers/file-update/{inputVariable,
+  personnelData}.js`, `controllers/payroll-calculations/calculationReports.js`,
+  `controllers/utilities/consolidatedPayslip.js` (NAVY, DSA), `controllers/helpers/excel.js` bottom
+  helpers, `config/cbn-schedule.js` + `controllers/Reports/cbnSchedule.js` (profile read at render time),
   `routes/administration/irregular-oneoff/oneoff-reports.js`, `routes/data-entry/payHeadAdjustments.js`,
-  `routes/file-upload-helper/*`, and every other `Content-Disposition` (list with the grep in section 5).
-- Browser download names: about 40 files per repo, same pattern as NAVY.
+  `routes/file-upload-helper/*`, `routes/helpers/puppeteer-gen-reports/paydedReport.js`,
+  `routes/user-dashboard/payslips/{adminpayslip,userpayslip,payslip.engine}.js`,
+  `routes/utilities/ippis-payment.js` (NAVY, DSA), DIA `routes/running-cost/runningCost.js`, and in NAVY
+  the emolument and ship report routes. Upload templates are named `<thing>_template` on both sides.
+- Browser download names: every `a.download` takes the server's Content-Disposition name through
+  `ExportFilename.fromResponse()`, or builds the same name with `ExportFilename.build()` for files made
+  in the browser (CSV, HTML previews, upload templates). Also `public/script/report-format.js`
+  (`filenameFrom`) and, in NAVY, `public/script/emolument-reports.js`, `ship-sections/*/reports.html`
+  and the emolument admin pages.
+- Calls to `getSettingsFromFile('./public/photos/logo.png')` changed to `getSettings()` where touched.
+
+### Still left (all three unless noted)
+
+- E-mails: `templates/password-reset-{link,otp}.html` still show the short name (`NNCPO`, `DIA`, `DSA`)
+  in the header and subject line, and `routes/auth/unifiedLogin.js` sends `from: "NNCPO"` /
+  `"DIA Payroll"` / `"DSA Payroll"`. Decide whether these should become the profile code.
+- Login pages: logo `alt` text (e.g. "Nigerian Navy Emblem") is unchanged; the image itself follows the
+  profile.
+- Left as they are by design: `routes/utilities/backup-db.js` and `public/sections/database-backup.html`
+  (database backup names), `routes/user-dashboard/email/*` and `public/pages/email.html` (attachments keep
+  their own names), `public/sections/listing-of-payroll-files.html` (simulated listing),
+  `public/sections/adjustments.html` (uses `result.file.filename`, which the server already builds).
+- Excel colours stay per agency (DIA green, etc.); only text and logo follow the profile.
+- Problems that were already on master/main, not changed here:
+  - `controllers/Reports/staffListingControllers.js` requires
+    `../../services/Reports/staffListingservices` but the file is `staffListingServices.js`, so it fails
+    to load on Linux (NAVY, DSA).
+  - `controllers/payroll-calculations/calculationReports.js` calls `generatePDFReport`, which is not
+    defined (PDF format of that route throws).
+  - `controllers/helpers/excel.js` example helpers `exportEmployeeChangeHistory` / `exportSimpleReport`
+    use an undefined `className`; nothing calls them.
+  - DSA `controllers/Reports/payrollRegisterController.js` has `NAVY` source columns copied from NAVY.
+- Branch 2 (`cleanup/lock-screen-unsaved-warning`) also adds a script tag in `<head>` of
+  `public/dashboard.html`; expect a small conflict there. Keep both sets of script tags.
 
 ## 4. Known risks
 
@@ -172,30 +126,36 @@ NOT done in DIA and DSA:
    They expose only name, address, code, period and logo.
 6. Excel headers: the company cell in row 1 is now two lines (name + address). Row numbers are unchanged,
    but check one or two reports visually.
-7. Another session was changing `public/script/auth.js`, `public/script/dashboard.js`,
-   `public/sections/create-user.html`, the auth middleware, and adding a script tag to `dashboard.html`;
-   expect a small merge conflict in `dashboard.html` `<head>`.
-8. The call-site edits in NAVY were made in bulk and only syntax-checked; review each diff, especially
-   which filter values go into names (codes vs readable names).
+7. Branch 2 also changes `public/dashboard.html` `<head>`; expect a small merge conflict there.
+8. The call-site edits were made in bulk and only syntax-checked; review each diff, especially which
+   filter values go into names (codes vs readable names). DIA/DSA server files were brought over from
+   NAVY with three-way merges; where a DIA/DSA file differed (extra columns, colours, missing reports such
+   as NAVY's retired chiefs list) the DIA/DSA behaviour was kept.
+9. Commit author on this branch is `hicadsystems <hicadsystems@users.noreply.github.com>`, as on the
+   branch's earlier commits. Recent human commits on master/main are by Oseudo; change the author before
+   opening PRs if that is wanted (a squash merge makes the merger the author anyway).
 
 ## 5. How it was checked
 
-- `node` require of every changed server module with `config/db.js` replaced by an in-memory stub (no DB in
-  the container): all pass (NAVY 20 files; DIA/DSA 10 each, `unifiedLogin.js` by `node --check` because a
-  DIA/DSA-only dependency was not installed).
-- Every inline `<script>` in changed HTML parsed with `vm.Script`; `node --check` on changed browser JS.
-- Every `templates/*.html` compiled with Handlebars in all three repos.
+- No database, no browser: nothing was run against MySQL and no page was opened.
+- `node --check` on every changed server and browser JS file in all three repos.
+- ESLint `no-undef` on every changed server file: no new undefined names (only the three pre-existing
+  problems listed in section 3).
+- Every relative `require()` in changed DIA/DSA server files resolves (except the pre-existing
+  `staffListingservices` one).
+- Every inline `<script>` in every changed HTML file parsed with `vm.Script`.
+- NAVY: `node` require of the changed server modules with `config/db.js` stubbed (no DB in the container);
+  every `templates/*.html` compiled with Handlebars.
 - File-name rule unit-checked, e.g.
   `{report:'control_sheet', payrollClass:'OFFICERS', filters:{Location:'Abuja', Bank:''}, period:{year:2026, month:11}, ext:'pdf'}`
   -> `control_sheet_Officers_Location-Abuja_Nov-2026.pdf`; `'Ratings A'` -> `Ratings-A`; `'All'`/empty
   filters skipped; `{from:'202601', to:'2026-11'}` -> `Jan-2026_to_Nov-2026`; long filters dropped from the
   end to stay under 120 characters; `&` -> `and`; accents stripped.
-- NOT done: rendering PDFs/Excels with stub data in Chromium, any test against MySQL, any browser test.
 
-Useful greps for what is left (run at the repo root):
+Useful greps (run at the repo root) to confirm nothing is left:
 ```
 # hard-coded branding
-grep -rnE "NIGERIAN NAVY|Naval Headquarters|APAPA|POINT ROAD|DEFENCE INTELLIGENCE|INTELIGENCE|DEFENCE SPACE|OBASANJO|ASOKORO|logo\.png" controllers routes config utils templates public --include=*.js --include=*.html
+grep -rnE "NIGERIAN NAVY|Naval Headquarters|APAPA|POINT ROAD|DEFENCE INTELLIGENCE|INTELIGENCE|DEFENCE SPACE|OBASANJO|ASOKORO" controllers routes config templates public --include=*.js --include=*.html
 # server names
 grep -rn "Content-Disposition\|res.attachment(\|res.download(\|exportToResponse(" --include=*.js --exclude-dir=node_modules . | grep -v exportFilename
 # browser names
@@ -204,13 +164,13 @@ grep -rn "\.download\s*=\|setAttribute(['\"]download\|XLSX.writeFile" public | g
 
 ## 6. Next steps
 
-1. Review the NAVY branch diff; finish the NAVY "NOT done" list (server names, remaining titles/logos,
-   browser `a.download` sites).
-2. Apply the same call-site changes to DIA and DSA (the files have the same names; content differs in
-   formatting), plus the DIA/DSA company profile page.
-3. On a copy of each database: open Company Profile, change name/address/logo, check the login page,
-   dashboard header, one PDF and one Excel per report family, and the reset e-mail; run month-end on a
-   test class and check `py_paysystem.Processyear/processmonth`.
-4. Confirm `comp_code` values on live data (risk 3) and decide risk 2.
-5. Render a few PDFs/Excels and compare server and browser download names for the same report.
-6. Open one PR per repository against its default branch (NAVY/DIA `master`, DSA `main`).
+1. Review each repo's branch diff.
+2. On a copy of each database: open Company Profile, change name/address/logo, check the login page,
+   dashboard header, one PDF and one Excel per report family, a payslip, an upload template and the reset
+   e-mail; compare the server and browser file names for the same report; run month-end on a test class
+   and check `py_paysystem.Processyear/processmonth`.
+3. Confirm `comp_code` is `NAVY` on NAVY live data (risk 3) and decide which class drives the single
+   profile month (risk 2).
+4. Decide the e-mail short name and commit author (section 3 and risk 9).
+5. Merge after branches 3 and 2; open one PR per repository against its default branch (NAVY/DIA
+   `master`, DSA `main`).

@@ -224,7 +224,7 @@
     const url = window.URL.createObjectURL(window.dupCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `duplicate_accounts_${window.dupCurrentDate}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.dupCurrentFilename;
     document.body.appendChild(a); a.click(); a.remove();
     window.URL.revokeObjectURL(url);
     document.getElementById('dupSuccessMessage').textContent = 'Report downloaded successfully!';
@@ -254,6 +254,7 @@
       window.dupCurrentBlob = blob;
       window.dupCurrentFormat = exportFormat;
       window.dupCurrentDate = new Date().toISOString().split('T')[0];
+      window.dupCurrentFilename = ExportFilename.fromResponse(response, { report: 'duplicate_accounts', ext: (window.dupCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('dupPreviewIframe');
       const dlBtn = document.getElementById('dupDownloadPreviewBtn');

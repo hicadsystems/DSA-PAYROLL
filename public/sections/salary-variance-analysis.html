@@ -281,7 +281,7 @@
     const url = window.URL.createObjectURL(window.varianceCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `salary_variance_${window.varianceCurrentPeriod}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.varianceCurrentFilename;
     document.body.appendChild(a); a.click(); a.remove();
     window.URL.revokeObjectURL(url);
     document.getElementById('varianceSuccessMessage').textContent = 'Report downloaded successfully!';
@@ -305,6 +305,7 @@
       window.varianceCurrentBlob = blob;
       window.varianceCurrentFormat = exportFormat;
       window.varianceCurrentPeriod = period;
+      window.varianceCurrentFilename = ExportFilename.fromResponse(response, { report: 'salary_variance', period: window.varianceCurrentPeriod, ext: (window.varianceCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('variancePreviewIframe');
       const dlBtn = document.getElementById('varianceDownloadPreviewBtn');

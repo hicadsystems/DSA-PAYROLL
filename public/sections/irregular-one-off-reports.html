@@ -429,6 +429,7 @@
         window.oneoffCurrentBlob = blob;
         window.oneoffCurrentFormat = outputFormat;
         window.oneoffCurrentReportType = reportType;
+        window.oneoffCurrentFilename = ExportFilename.fromResponse(response, { report: 'oneoff_' + window.oneoffCurrentReportType, ext: (window.oneoffCurrentFormat === 'excel' ? 'xlsx' : 'pdf') });
 
         loadingIndicator.classList.add('hidden');
 
@@ -567,7 +568,7 @@
     const url = URL.createObjectURL(window.oneoffCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `oneoff_${reportType}_${Date.now()}.${ext}`;
+    a.download = window.oneoffCurrentFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();

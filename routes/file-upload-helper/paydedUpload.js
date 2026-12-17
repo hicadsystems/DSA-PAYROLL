@@ -9,6 +9,8 @@ const fs = require("fs");
 const path = require("path");
 const pool = require("../../config/db"); // mysql2 pool
 const verifyToken = require("../../middware/authentication");
+const companySettings = require("../../controllers/helpers/companySettings");
+const exportFilename = require("../../controllers/helpers/exportFilename");
 const {
   parseCSVFile,
   deduplicate,
@@ -459,7 +461,8 @@ router.get("/batch-template", verifyToken, async (req, res) => {
     // Add main header - Row 1
     worksheet.mergeCells("A1:F1");
     const mainHeader = worksheet.getCell("A1");
-    mainHeader.value = "DEFENCE SPACE ADMINISTRATION";
+    const company = await companySettings.getProfile();
+    mainHeader.value = company.name;
     mainHeader.font = {
       name: "Arial",
       size: 13,
@@ -480,7 +483,7 @@ router.get("/batch-template", verifyToken, async (req, res) => {
     // Add sub header - Row 2
     worksheet.mergeCells("A2:F2");
     const subHeader = worksheet.getCell("A2");
-    subHeader.value = "OBASANJO SPACE CENTRE, ABUJA";
+    subHeader.value = company.address;
     subHeader.font = {
       name: "Arial",
       size: 11,
@@ -649,13 +652,9 @@ router.get("/batch-template", verifyToken, async (req, res) => {
     const buffer = await workbook.xlsx.writeBuffer();
 
     // Send file
-    res.setHeader(
-      "Content-Disposition",
-      "attachment; filename=payment-deductions_template.xlsx",
-    );
-    res.setHeader(
-      "Content-Type",
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    exportFilename.setDownloadHeaders(
+      res,
+      exportFilename.build({ report: "payment_deductions_template", ext: "xlsx" }),
     );
     res.send(buffer);
   } catch (error) {

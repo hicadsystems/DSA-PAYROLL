@@ -15,6 +15,20 @@ const pool = require("../../../config/db");
 const verifyToken = require("../../../middware/authentication");
 const { isSuperAdmin, refresh: refreshSuperAdmin } = require("../../../lib/superAdmin");
 const engine = require("./payslip.engine");
+const exportFilename = require("../../../controllers/helpers/exportFilename");
+
+// e.g. payslips_Nov-2026.pdf, or payslips_SvcNo-..._Nov-2026.zip for one person
+function payslipBatchFilename(req, entries, ext) {
+  const first = entries[0].data || {};
+  const one = entries.length === 1 ? first : null;
+  return exportFilename.forRequest(req, {
+    report: "payslips",
+    payrollClass: "",
+    filters: { SvcNo: one ? one.employee_id || one.numb : "" },
+    period: { year: first.payroll_year, month: first.payroll_month },
+    ext,
+  });
+}
 
 // Who may search for and generate other personnel's payslips: a super admin
 // (lib/superAdmin.js), plus any
@@ -209,25 +223,18 @@ router.post("/pdf", verifyToken, requirePayslipAdmin, async (req, res) => {
     return res.status(400).json({ error: "No valid payslip data to render." });
   }
 
-  const first = entries[0].data || {};
-  const periodLabel = `${first.payroll_month || ""} ${first.payroll_year || ""}`.trim();
-
   try {
     if (delivery === "merged") {
       const pdf = await engine.renderPdf(entries.map((e) => e.data), { priority: "low" });
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="${`Payslips ${periodLabel}`.trim()}.pdf"`,
-      );
+      exportFilename.setDownloadHeaders(res, await payslipBatchFilename(req, entries, "pdf"));
       return res.send(Buffer.from(pdf));
     }
 
     if (delivery === "zip") {
-      res.setHeader("Content-Type", "application/zip");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="${`Payslips ${periodLabel}`.trim()}.zip"`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await payslipBatchFilename(req, entries, "zip"),
+        "application/zip",
       );
       const archive = archiver("zip", { zlib: { level: 6 } });
       archive.on("error", (err) => {

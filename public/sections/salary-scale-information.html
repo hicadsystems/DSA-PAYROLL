@@ -698,7 +698,7 @@
         const downloadUrl = window.URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = downloadUrl;
-        link.download = "salary_scale_sample.csv";
+        link.download = ExportFilename.build({ report: 'salary_scale_template', ext: 'csv' });
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -1748,7 +1748,7 @@
           left: 0;
           width: 100%;
           height: 100%;
-          background-image: url('photos/logo.png');
+          background-image: url('${((window.CompanyBranding && CompanyBranding.current()) || {}).logoUrl || 'photos/logo.png'}');
           background-size: auto 100%;
           background-repeat: no-repeat;
           background-position: center center;
@@ -1902,7 +1902,7 @@
           body {
             print-color-adjust: exact;
             -webkit-print-color-adjust: exact;
-            background-image: url('photos/logo.png');
+            background-image: url('${((window.CompanyBranding && CompanyBranding.current()) || {}).logoUrl || 'photos/logo.png'}');
             background-size: auto 100%;
             background-repeat: no-repeat;
             background-position: center center;
@@ -1916,7 +1916,7 @@
             height: 100%;
             top: 0;
             left: 0;
-            background-image: url('photos/logo.png');
+            background-image: url('${((window.CompanyBranding && CompanyBranding.current()) || {}).logoUrl || 'photos/logo.png'}');
             background-size: auto 100%;
             background-repeat: no-repeat;
             background-position: center center;
@@ -1937,8 +1937,8 @@
     <body>
       <div class="header-wrapper">
         <div class="header">
-          <h1>DEFENCE SPACE ADMINISTRATION</h1>
-          <h2>OBASANJO SPACE CENTRE, ABUJA</h2>
+          <h1>${((window.CompanyBranding && CompanyBranding.current()) || {}).name || 'DEFENCE SPACE ADMINISTRATION'}</h1>
+          <h2>${((window.CompanyBranding && CompanyBranding.current()) || {}).address || 'OBASANJO SPACE CENTRE, ABUJA'}</h2>
         </div>
       </div>
 

@@ -15,12 +15,14 @@
 //            sheet holding the cover letter.
 // Two cover-letter layouts: "schedule" (E-Payment Schedule, as DIA sends it)
 // and "letter" (DSA's letter to the Branch Controller, Garki).
-// Agency-specific text (address, CBN account, narration...) lives in
-// config/cbn-schedule.js.
+// Agency name, address and logo come from the Company Profile
+// (controllers/helpers/companySettings.js); the other agency-specific text
+// (CBN account, narration...) lives in config/cbn-schedule.js.
 // ============================================================================
 const path = require("path");
 const ExcelJS = require("exceljs");
 const companySettings = require("../helpers/companySettings");
+const exportFilename = require("../helpers/exportFilename");
 const { GenericExcelExporter } = require("../helpers/excel");
 const cbnConfig = require("../../config/cbn-schedule");
 
@@ -154,8 +156,17 @@ function periodText(filters) {
   return `${m} ${str(filters.year)}`.trim();
 }
 
-function fileTag(filters) {
-  return `${str(filters.month).padStart(2, "0")}_${str(filters.year)}`;
+// Download name: cbn_schedule_<class>_Bank-<bank>_<Mon-YYYY>.<ext>
+// (all classes: the chosen class, else "All-Classes")
+function fileName(req, filters, ext) {
+  const isMultiClass = filters.allClasses === "true" || filters.allClasses === true;
+  return exportFilename.forRequest(req, {
+    report: "cbn_schedule",
+    ...(isMultiClass ? { payrollClass: filters.specificClass || "All Classes" } : {}),
+    filters: { Bank: filters.bankName },
+    period: { year: filters.year, month: filters.month },
+    ext,
+  });
 }
 
 // ── Excel ─────────────────────────────────────────────────────────────────
@@ -285,25 +296,19 @@ function addUploadSheet(workbook, rows, valueDate) {
   }
 }
 
-async function sendExcel(rows, filters, res) {
+async function sendExcel(rows, filters, req, res) {
   const valueDate = todayDDMMYYYY();
   const exporter = new GenericExcelExporter();
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = cbnConfig.agencyName;
+  const profile = await companySettings.getProfile();
+  workbook.creator = profile.name.toUpperCase();
   workbook.created = new Date();
 
   addScheduleSheet(workbook, exporter, rows, filters, valueDate);
   if ((cbnConfig.excel || {}).letterSheet) addLetterSheet(workbook, exporter, rows, filters);
   addUploadSheet(workbook, rows, valueDate);
 
-  res.setHeader(
-    "Content-Type",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  );
-  res.setHeader(
-    "Content-Disposition",
-    `attachment; filename=cbn_schedule_${fileTag(filters)}.xlsx`,
-  );
+  exportFilename.setDownloadHeaders(res, await fileName(req, filters, "xlsx"));
   await workbook.xlsx.write(res);
   res.end();
 }
@@ -426,7 +431,7 @@ function addLetterSheet(workbook, exporter, rows, filters) {
 async function sendPdf(controller, rows, filters, req, res) {
   const { period, purpose, banks, total } = letterFigures(rows, filters);
   const valueDate = todayDDMMYYYY();
-  const image = await companySettings.getSettingsFromFile("./public/photos/logo.png");
+  const profile = await companySettings.getProfile();
 
   const isLetter = cbnConfig.letterStyle === "letter";
   const isMultiClass = filters.allClasses === "true" || filters.allClasses === true;
@@ -449,9 +454,9 @@ async function sendPdf(controller, rows, filters, req, res) {
     letterParagraph: isLetter ? letterParagraph(total) : "",
     debitNarrationTitle: cbnConfig.debitNarration || "",
     letters: ["a", "b", "c", "d", "e"],
-    logoDataUrl: image.logoDataUrl || "",
-    agencyName: cbnConfig.agencyName,
-    addressLines: cbnConfig.addressLines,
+    logoDataUrl: profile.logo || "",
+    agencyName: profile.name.toUpperCase(),
+    addressLines: profile.addressLines.map((l) => l.toUpperCase()),
     cbnAccountNumber: str(cbnConfig.cbnAccountNumber),
     cbnBranchLines: cbnConfig.cbnBranchLines,
     period,
@@ -494,11 +499,7 @@ async function sendPdf(controller, rows, filters, req, res) {
     },
   );
 
-  res.setHeader("Content-Type", "application/pdf");
-  res.setHeader(
-    "Content-Disposition",
-    `attachment; filename=cbn_schedule_${fileTag(filters)}.pdf`,
-  );
+  exportFilename.setDownloadHeaders(res, await fileName(req, filters, "pdf"));
   res.send(pdfBuffer);
 }
 
@@ -509,7 +510,7 @@ async function generate(controller, data, filters, format, req, res) {
   if (rows.length === 0) {
     throw new Error("No data available for the selected filters");
   }
-  if (format === "excel") return sendExcel(rows, filters, res);
+  if (format === "excel") return sendExcel(rows, filters, req, res);
   return sendPdf(controller, rows, filters, req, res);
 }
 

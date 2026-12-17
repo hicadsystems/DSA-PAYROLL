@@ -434,6 +434,7 @@
       window.bankCurrentMonth = month;
       window.bankCurrentYear = year;
       window.bankCurrentCbn = cbn;
+      window.bankCurrentFilename = ExportFilename.fromResponse(response, { report: window.bankCurrentCbn ? 'cbn_schedule' : 'payments_by_bank', period: { year: window.bankCurrentYear, month: window.bankCurrentMonth }, ext: (window.bankCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
       const iframe = document.getElementById('bankPreviewIframe');
       const dlBtn = document.getElementById('bankDownloadPreviewBtn');
@@ -490,7 +491,7 @@
     const url = window.URL.createObjectURL(window.bankCurrentBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${window.bankCurrentCbn ? 'cbn_schedule' : 'payments_by_bank'}_${window.bankCurrentMonth}_${window.bankCurrentYear}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+    a.download = window.bankCurrentFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();

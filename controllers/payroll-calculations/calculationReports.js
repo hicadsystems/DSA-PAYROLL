@@ -1,14 +1,18 @@
 const pool = require("../../config/db");
 const ExcelJS = require("exceljs");
 const PDFDocument = require("pdfkit");
+const companySettings = require("../helpers/companySettings");
+const exportFilename = require("../helpers/exportFilename");
 
 // ============================================
 // CONFIGURATION
 // ============================================
 const CONFIG = {
+  // Filled from the Company Profile (py_paysystem) at export time
+  // (see generateExcelReport); these are only the first-use fallbacks.
   company: {
-    name: "DEFENCE SPACE ADMINISTRATION",
-    address: "OBASANJO SPACE CENTRE, ABUJA",
+    name: companySettings.DEFAULT_NAME,
+    address: companySettings.DEFAULT_ADDRESS,
     //phone: '+234 XXX XXX XXXX',
     //email: 'hr@company.com'
   },
@@ -92,6 +96,10 @@ exports.exportReport = async (req, res) => {
 // ============================================
 async function generateExcelReport(req, res, reportType, period) {
   try {
+    const profile = await companySettings.getProfile();
+    CONFIG.company.name = profile.name;
+    CONFIG.company.address = profile.address;
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "Payroll System";
     workbook.created = new Date();
@@ -128,14 +136,12 @@ async function generateExcelReport(req, res, reportType, period) {
         throw new Error("Invalid report type");
     }
 
-    res.setHeader(
-      "Content-Type",
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    );
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename=${reportType}_report_${period.year}_${period.month}.xlsx`,
-    );
+    const filename = await exportFilename.forRequest(req, {
+      report: `${reportType}_report`,
+      period: { year: period.year, month: period.month },
+      ext: "xlsx",
+    });
+    exportFilename.setDownloadHeaders(res, filename);
 
     await workbook.xlsx.write(res);
     res.end();

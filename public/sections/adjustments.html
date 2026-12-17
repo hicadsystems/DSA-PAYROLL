@@ -199,7 +199,7 @@
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = "payment-adjustments_template.xlsx";
+        a.download = ExportFilename.build({ report: 'payment_adjustments_template', ext: 'xlsx' });
         document.body.appendChild(a);
         a.click();
         a.remove();

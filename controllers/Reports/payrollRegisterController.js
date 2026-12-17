@@ -6,6 +6,8 @@
 const BaseReportController = require("./reportsFallbackController");
 const payrollRegisterSvc = require("../../services/Reports/payrollRegisterService");
 const { GenericExcelExporter } = require("../helpers/excel");
+const companySettings = require("../helpers/companySettings");
+const exportFilename = require("../helpers/exportFilename");
 const pool = require("../../config/db");
 const fs = require("fs");
 const path = require("path");
@@ -261,13 +263,9 @@ class PayrollRegisterController extends BaseReportController {
         });
       }
 
-      // ── 2. Logo ─────────────────────────────────────────────────────────────
-      const logoPath = "./public/photos/logo.png";
-      let logoDataUrl = "";
-      if (fs.existsSync(logoPath)) {
-        const logoBuffer = fs.readFileSync(logoPath);
-        logoDataUrl = `data:image/png;base64,${logoBuffer.toString("base64")}`;
-      }
+      // ── 2. Logo (Company Profile) ───────────────────────────────────────────
+      const profile = await companySettings.getProfile();
+      const logoDataUrl = profile.logo || "";
 
       const templatePath = path.join(
         __dirname,
@@ -301,10 +299,9 @@ class PayrollRegisterController extends BaseReportController {
         },
       );
 
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        "attachment; filename=payroll_register.pdf",
+      exportFilename.setDownloadHeaders(
+        res,
+        await this.registerFilename(req, req.body, "pdf"),
       );
       res.send(pdfBuffer);
     } catch (error) {
@@ -836,7 +833,7 @@ class PayrollRegisterController extends BaseReportController {
       await exporter.exportToResponse(
         workbook,
         res,
-        `payroll_register_${period}.xlsx`,
+        await this.registerFilename(req, req.body, "xlsx"),
       );
     } catch (error) {
       console.error("Payroll register Excel error:", error);
@@ -940,6 +937,21 @@ class PayrollRegisterController extends BaseReportController {
   // ==========================================================================
   // GET CLASS NAME (same pattern as salary history controller)
   // ==========================================================================
+  registerFilename(req, body, ext) {
+    const b = body || {};
+    const ranged = b.printRange === "1" || b.printRange === true;
+    return exportFilename.forRequest(req, {
+      report: "payroll_register",
+      filters: {
+        From: ranged ? b.empnoFrom : "",
+        To: ranged ? b.empnoTo : "",
+        IPPIS: b.useIppis === "Y" ? "Yes" : "",
+      },
+      period: b.period,
+      ext,
+    });
+  }
+
   async getDatabaseNameFromRequest(req) {
     const currentDb = req.current_class;
     if (!currentDb) return "OFFICERS";

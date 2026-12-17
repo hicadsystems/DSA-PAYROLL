@@ -321,7 +321,7 @@
       const url = window.URL.createObjectURL(window.personnelDetCurrentBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `employee_changes_${window.personnelDetCurrentFromPeriod}_${window.personnelDetCurrentToPeriod}.${fmt === 'pdf' ? 'pdf' : 'xlsx'}`;
+      a.download = window.personnelDetCurrentFilename;
       document.body.appendChild(a); a.click(); a.remove();
       window.URL.revokeObjectURL(url);
       hasGenerated = true;
@@ -361,6 +361,7 @@
         window.personnelDetCurrentFormat = exportFormat;
         window.personnelDetCurrentFromPeriod = `${fromYear}${fromMonth}`;
         window.personnelDetCurrentToPeriod = `${toYear}${toMonth}`;
+        window.personnelDetCurrentFilename = ExportFilename.fromResponse(response, { report: 'employee_changes', period: { from: window.personnelDetCurrentFromPeriod, to: window.personnelDetCurrentToPeriod }, ext: (window.personnelDetCurrentFormat === 'pdf' ? 'pdf' : 'xlsx') });
 
         const iframe = document.getElementById('personnelDetPreviewIframe');
         const dlBtn = document.getElementById('personnelDetDownloadPreviewBtn');

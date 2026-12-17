@@ -393,7 +393,7 @@
 
       const a = document.createElement('a');
       a.href = url;
-      a.download = `payded_by_bank_${month}_${year}.${format === 'pdf' ? 'pdf' : 'xlsx'}`;
+      a.download = ExportFilename.fromResponse(response, { report: 'payment_deduction_by_bank', period: { year, month }, ext: format === 'pdf' ? 'pdf' : 'xlsx' });
       document.body.appendChild(a);
       a.click();
       a.remove();

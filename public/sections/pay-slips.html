@@ -545,7 +545,7 @@
         : `Download PDF`;
 
     // Attempt to load the logo as base64 so the watermark works
-    fetch("photos/logo.png")
+    fetch(((window.CompanyBranding && CompanyBranding.current()) || {}).logoUrl || 'photos/logo.png')
       .then((r) => r.blob())
       .then(
         (blob) =>
@@ -946,8 +946,8 @@
         <div class="header-wrapper">
           <div class="className">${emp.payclass ? esc(emp.payclass_name || "") : ""}</div>
           <div class="header">
-            <h1>DEFENCE SPACE ADMINISTRATION</h1>
-            <h2>OBASANJO SPACE CENTRE, ABUJA</h2>
+            <h1>${((window.CompanyBranding && CompanyBranding.current()) || {}).name || 'DEFENCE SPACE ADMINISTRATION'}</h1>
+            <h2>${((window.CompanyBranding && CompanyBranding.current()) || {}).address || 'OBASANJO SPACE CENTRE, ABUJA'}</h2>
           </div>
         </div>
 
@@ -1038,7 +1038,7 @@
 
     const a = document.createElement("a");
     a.href = url;
-    a.download = `payslips_${new Date().getTime()}.${format === "pdf" ? "pdf" : "xlsx"}`;
+    a.download = ExportFilename.fromResponse(exportResponse, { report: 'payslips', ext: format === 'pdf' ? 'pdf' : 'xlsx' });
     document.body.appendChild(a);
     a.click();
     a.remove();

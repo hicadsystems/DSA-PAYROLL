@@ -1,6 +1,7 @@
 const BaseReportController = require("../Reports/reportsFallbackController");
 const nhfReportService = require("../../services/Reports/nhfReportService");
 const companySettings = require("../helpers/companySettings");
+const exportFilename = require("../helpers/exportFilename");
 const { GenericExcelExporter } = require("../helpers/excel");
 const pool = require("../../config/db");
 //const ExcelJS = require('exceljs');
@@ -188,7 +189,11 @@ class NHFReportController extends BaseReportController {
           sheetName: "NHF Summary",
         });
 
-        const filename = `nhf_summary_${period.year}_${period.month}.xlsx`;
+        const filename = await exportFilename.forRequest(req, {
+          report: "nhf_summary",
+          period,
+          ext: "xlsx",
+        });
         await exporter.exportToResponse(workbook, res, filename);
       } else {
         // ==========================================================================
@@ -315,7 +320,11 @@ class NHFReportController extends BaseReportController {
           };
         });
 
-        const filename = `nhf_detailed_${period.year}_${period.month}.xlsx`;
+        const filename = await exportFilename.forRequest(req, {
+          report: "nhf_detailed",
+          period,
+          ext: "xlsx",
+        });
         await exporter.exportToResponse(workbook, res, filename);
       }
     } catch (error) {
@@ -343,9 +352,7 @@ class NHFReportController extends BaseReportController {
       const summary = this.calculateSummary(data, isSummary);
 
       //Load image
-      const image = await companySettings.getSettingsFromFile(
-        "./public/photos/logo.png",
-      );
+      const image = await companySettings.getSettings();
 
       const templatePath = path.join(
         __dirname,
@@ -382,10 +389,13 @@ class NHFReportController extends BaseReportController {
         },
       );
 
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename=nhf_report_${data[0]?.month || "report"}_${data[0]?.year || "report"}.pdf`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await exportFilename.forRequest(req, {
+          report: isSummary ? "nhf_summary" : "nhf_detailed",
+          period: { year: data[0]?.year, month: data[0]?.month },
+          ext: "pdf",
+        }),
       );
       res.send(pdfBuffer);
     } catch (error) {

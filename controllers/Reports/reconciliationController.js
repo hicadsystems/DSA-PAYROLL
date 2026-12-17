@@ -1,6 +1,7 @@
 const BaseReportController = require("../Reports/reportsFallbackController");
 const reconciliationService = require("../../services/Reports/reconciliationService");
 const companySettings = require("../helpers/companySettings");
+const exportFilename = require("../helpers/exportFilename");
 const fs = require("fs");
 const path = require("path");
 const pool = require("../../config/db");
@@ -257,9 +258,7 @@ class ReconciliationController extends BaseReportController {
         __dirname,
         "../../templates/salary-reconciliation.html",
       );
-      const image = await companySettings.getSettingsFromFile(
-        "./public/photos/logo.png",
-      );
+      const image = await companySettings.getSettings();
 
       const monthNames = [
         "January",
@@ -308,11 +307,14 @@ class ReconciliationController extends BaseReportController {
         },
       );
 
-      const suffix = showErrorsOnly ? "errors_only" : "all_employees";
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename=salary_reconciliation_${suffix}_${filters.month}_${filters.year}.pdf`,
+      exportFilename.setDownloadHeaders(
+        res,
+        await exportFilename.forRequest(req, {
+          report: "salary_reconciliation",
+          filters: { Show: showErrorsOnly ? "Errors Only" : "All Employees" },
+          period: { year: filters.year, month: monthNum },
+          ext: "pdf",
+        }),
       );
       res.send(pdfBuffer);
 
