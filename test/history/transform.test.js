@@ -113,6 +113,12 @@ test("the app's own current-period lookups are left alone", () => {
   }
 });
 
+test("py_masterpayded from history holds pay elements only, not PY01/PY02", () => {
+  const out = tx("SELECT SUM(mp.amtthismth) FROM py_masterpayded mp");
+  assert.match(out, /AND ph\.his_type NOT IN \('PY01', 'PY02'\)\) mp$/);
+  assertParses(out);
+});
+
 test("writes keep their target table; INSERT ... SELECT reads history", () => {
   for (const sql of [
     "UPDATE py_masterpayded SET amtthismth = 0 WHERE his_empno = ?",

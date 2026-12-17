@@ -192,6 +192,8 @@ function tempSummSql(prefix, opts) {
       WHERE mc_ts.his_type = ${month} AND mc_ts.his_taxmth <> 0)`;
 }
 
+// Pay elements only: PY01 (net) and PY02 (tax) are written to py_payhistory
+// by month-end from py_mastercum and are not rows of py_masterpayded.
 function masterPaydedSql(prefix, opts) {
   const { year, month } = opts;
   return `(SELECT
@@ -213,7 +215,8 @@ function masterPaydedSql(prefix, opts) {
         ph.datemodified
       FROM ${prefix}py_payhistory ph
       WHERE ph.his_year = ${year}
-        AND ph.amtthismth${month} > 0)`;
+        AND ph.amtthismth${month} > 0
+        AND ph.his_type NOT IN ('PY01', 'PY02'))`;
 }
 
 function masterCumSql(prefix, opts) {
