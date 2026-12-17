@@ -36,7 +36,7 @@
 
   var dirty = new Set(); // scopes (forms, or the part of the page with a save button)
   var pending = null; // { scope, at } after the user pressed save
-  var lastUser = { node: null, at: 0 };
+  var lastUser = { node: null, owner: null, at: 0 };
   var leaving = false; // the user agreed to leave: no second question
   var bypassOnce = false; // the page already asked (edit-mode warning)
 
@@ -108,7 +108,16 @@
     if (!lastUser.node || Date.now() - lastUser.at > USER_EVENT_MS) return false;
     var t = e.target;
     var widget = lastUser.node.closest && lastUser.node.closest(".choices, .choices__inner, label, .relative");
-    return t === lastUser.node || t.contains(lastUser.node) || (widget && widget.contains(t));
+    if (t === lastUser.node || t.contains(lastUser.node) || (widget && widget.contains(t))) return true;
+    var owner = lastUser.owner;
+    return !!owner && (owner === t || owner.contains(t) || t.contains(owner));
+  }
+  // script/choices.js moves an open list to <body> and redraws it after a
+  // pick, so the option clicked is neither inside its dropdown nor still on
+  // the page when the change arrives: note the dropdown when it is clicked.
+  function dropdownOf(node) {
+    var list = node && node.closest && node.closest(".custom-dropdown-list");
+    return (list && list._customDropdown && list._customDropdown.element) || null;
   }
 
   function onEdit(e) {
@@ -119,7 +128,7 @@
     if (scope) dirty.add(scope);
   }
   function onUser(e) {
-    lastUser = { node: e.target, at: Date.now() };
+    lastUser = { node: e.target, owner: dropdownOf(e.target), at: Date.now() };
     // pressing save: the next successful write request saves this scope
     var b = e.target && e.target.closest && e.target.closest("button, input[type=submit], [role=button]");
     if (!b || e.type !== "click") return;

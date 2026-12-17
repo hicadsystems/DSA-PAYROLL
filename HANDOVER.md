@@ -1,8 +1,9 @@
 # Handover: lock screen, unsaved-changes warning, create-user error
 
 Branch: `cleanup/lock-screen-unsaved-warning`, in NAVY-PAYROLL, DIA-PAYROLL and
-DSA-PAYROLL. This text is the same in all three repositories. Work stopped part
-way through; nothing has been merged or deployed and no pull request is open.
+DSA-PAYROLL. This text is the same in all three repositories. A second pass
+fixed bug E and checked the warning page by page (see "Second pass" below).
+Nothing has been merged or deployed and no pull request is open.
 
 ## The task
 
@@ -112,42 +113,72 @@ Browser side, all three apps:
 - `public/script/dashboard.js`: removes the second 5-minute logout timer and
   keeps `window.logout`.
 
+## Second pass
+
+### Bug E: the cause and the fix
+
+- Cause in DIA and DSA: after a successful POST `/api/users`, the submit
+  handler refreshed the user list through `window.personnelManager`. That
+  object is left behind by an earlier section (Control Users, Current
+  Personnel or Enquiry), and its method was called on its own, without its
+  object, so it threw "Cannot set properties of undefined (setting
+  'personnel')". The outer catch then showed "User Creation Failed" with the
+  success text while the success popup still read "Processing...". The user
+  had in fact been created.
+- NAVY already called the method with `.call(mgr)` inside its own try/catch,
+  so it did not show the error, but it kept the same fragile refresh.
+- The `choices.js` dropdowns were not part of the cause: each one keeps a
+  hidden input with the field's name, so role and payroll class reach
+  `new FormData(this)`. The error was not a second POST answered with 409:
+  it was the exception above.
+- Fix, `public/sections/create-user.html`, all three apps:
+  - the list refresh is removed, with a comment saying why. The success popup
+    opens Control Users after 4 seconds, and that section loads a fresh list.
+  - the catch shows `result.error`, then `err.message`, then a plain fallback,
+    and logs the error to the console.
+  - a reply that is not JSON shows the HTTP status instead of a parse error.
+- DIA and DSA only, `routes/administration/users.js`: a duplicate user ID or
+  email now returns 409 with "User ID ... already exists." or "Email ... is
+  already registered." instead of 500 "Database error". NAVY already did this.
+
+### Unsaved-changes warning
+
+- `public/script/unsaved-changes.js`, all three (still identical): a pick from
+  a `choices.js` dropdown now marks the form changed. `choices.js` moves the
+  open list to `<body>` and redraws it after a pick, so the option clicked was
+  neither inside the dropdown nor on the page when the change event arrived.
+  The script now notes which dropdown owns the list at the moment of the click
+  (`list._customDropdown.element`).
+- Every section was opened and typed into in all three apps. These were
+  tracked although they only filter, run reports or test something, and now
+  carry `data-unsaved-ignore`:
+  - `analysis-of-normal-hours.html`: the `normalHoursForm` form;
+  - `salary-variance-analysis.html`: the root section;
+  - `debug.html`: the root div;
+  - `changes-personnel-data.html`: the root div (search and filter only);
+  - `role-permissions.html`: the role picker card;
+  - DIA and DSA only, `input-variable-report.html`: the "group by pay type"
+    checkbox.
+- Left tracked on purpose:
+  - create and edit forms, and the upload pages;
+  - `current-personnel.html`: a picked batch file;
+  - DSA `monthly-allowance-upload.html`: its upload options;
+  - DIA `running-cost-register.html`: it is a data-entry form;
+  - Settings fields are read-only until Edit is pressed, so they only count
+    after that.
+- `public/dashboard.html` was not changed in this pass.
+
 ## What is NOT done
 
-1. **Bug E (create-user) is not fixed in any app.**
-   - NAVY already has part of an earlier fix: the list refresh is wrapped in its
-     own try/catch. The outer catch still shows `result.error`, which is empty
-     when the exception comes from the code, not from the server. It should
-     show `err.message`.
-   - While testing I found that `public/script/choices.js` replaces the
-     `<select>` elements for role and payroll class with
-     `<div class="custom-dropdown-wrapper" name="..." data-dropdown-converted>`.
-     Check how their values reach `new FormData(this)`. A hidden input or a
-     missing `payroll_class` may be part of the real cause.
-   - The other suspect is the section script running twice, which would attach
-     two submit listeners. The second POST then gets 409 ("already exists"),
-     which would show its error while the first shows "Processing...". Check the
-     Network tab for two POST `/api/users` requests.
-   - Do the same in DIA and DSA. Their `create-user.html` sends a password and
-     differs from NAVY.
-2. **Unsaved-changes heuristics are not validated across the 87 sections.**
-   - Report and filter forms are told apart by id/name/class words and by
-     button text (`trackedForm` and `scopeOf`).
-   - Sections without a `<form>` are tracked only around a save-like button.
-   - Run every section and adjust: add `data-unsaved-ignore` or
-     `data-unsaved-track` where needed, or tune the word lists.
-3. **The custom dropdown in `script/choices.js` may not mark a form dirty.**
-   Its change events are dispatched by code (untrusted). `byUser()` accepts
-   these only if the user clicked inside `.choices`, `label` or `.relative`
-   within the last 1.5 s. Check this against the `custom-dropdown-wrapper`
-   markup.
-4. **"Clear on successful save" is not proven end to end.** The create-user
-   test could not submit because of the custom dropdowns (point 1).
-5. **DIA and DSA were not run in a browser.** Only the NAVY front end was
-   exercised. DIA/DSA server modules passed `node --check` only. Their
-   `dashboard.html` markup matches the selectors used (`header
-   button[aria-label="Settings"]` and `#sidebar button.logout`).
-6. **Nothing has been run against a real database or the real `server.js`.**
+1. **No real browser was used in the second pass.** A browser could not be
+   installed on the machine used, so the dashboard was driven in jsdom (see
+   "How it was checked"). Layout, focus and real cross-tab storage events were
+   not seen. NAVY was checked in Chromium in the first pass.
+2. **The idle timer was not re-run** in the second pass. Its code is unchanged
+   since the first pass, where it fired at the set time in NAVY.
+3. **Nothing has been run against a real database or the real `server.js`.**
+   The tests used a local, empty test database.
+4. **The in-memory versus Redis question is still open** (see Known risks).
 
 ## Known risks
 
@@ -179,6 +210,42 @@ Browser side, all three apps:
   `unsaved-changes.js`.
 
 ## How it was checked
+
+### Second pass, all three apps
+
+A local MariaDB test database per app (`navy_test`, `dia_test`, `dsa_test`)
+with a few users, roles and personnel rows; never a real or live database. A
+throwaway harness outside the repository mounted the real `/api/session` and
+`/api/users` routes and the real `verifyToken`, and served `public/`. The
+dashboard ran in jsdom with the real `dashboard.html` scripts.
+
+- curl, all three, all as expected:
+  - create user returns 201 and writes the row; a duplicate ID or email
+    returns 409; a missing payroll class returns 400;
+  - lock, then GET and POST return 423; job status returns 200 while locked;
+  - 5 wrong passwords return 422, then 429;
+  - unlock with an argon2 password; in DIA and DSA also with the account
+    number typed with dashes;
+  - an expired token reports `locked: expired`, and unlocking renews it.
+- Create user, after opening Control Users first: before the fix DIA and DSA
+  showed "User Creation Failed" at submit; after it, none of the three shows
+  an error, the popup shows success and Control Users opens.
+- Dashboard checks, 31 per app, all passed:
+  - lock icon and sidebar item; the unlock label is "Password" in NAVY and
+    "Password or account number" in DIA and DSA;
+  - a dropdown pick or typing marks the form changed, a change made by code
+    alone does not;
+  - leaving, the back button and logout ask first; Stay keeps the form;
+    refresh gives the browser prompt; Reset clears; a clean form leaves
+    without asking; the Pay Slips report never warns;
+  - saving a new user clears the warning;
+  - a request made while locked waits and completes after unlocking; a wrong
+    password shows an error; the half-filled form is kept; the warning stays
+    silent while locked; Sign Out from the lock screen does not ask;
+  - a second tab locks and unlocks with the first (simulated storage event);
+  - an expired token locks the screen and unlocking renews it.
+
+### First pass, NAVY only
 
 All checks were against NAVY, using a throwaway harness outside the repository:
 an Express app that mounts the real `routes/auth/sessionLock.js` and the real
@@ -212,20 +279,16 @@ for other routes. Chromium was driven by Playwright.
 
 ## Next steps
 
-1. Fix bug E as described above, in all three apps.
-2. Run every section in a browser:
-   - Confirm report and filter forms never warn and create/edit forms do.
-   - Add `data-unsaved-ignore` or `data-unsaved-track` where the heuristics are
-     wrong.
-   - Check the `choices.js` custom dropdown.
-3. Test DIA and DSA the same way as NAVY: lock/unlock, two tabs, expired token,
-   Sign Out, the unsaved warning.
-4. Test against a real database on staging:
+1. Run the three apps in a real browser against a staging copy of the
+   database and repeat the dashboard checks above, including two real tabs.
+2. On staging, check:
    - unlock with real argon2/md5/PBKDF2 hashes;
    - in NAVY, the `users.token` check and renewal for normal and class-switched
      logins;
    - an async export and a payroll calculation started before locking.
-5. Decide the open question: in-memory versus Redis lock state.
-6. Open one pull request per repository against its default branch (NAVY and
+3. Decide the open question: in-memory versus Redis lock state.
+4. DIA and DSA keep the payroll password in `users` as plain text, as before
+   this branch. Not changed here; worth a separate task.
+5. Open one pull request per repository against its default branch (NAVY and
    DIA: `master`; DSA: `main`). Merging `master` deploys NAVY and DIA to the live
    server.
