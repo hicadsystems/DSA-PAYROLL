@@ -1,0 +1,482 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <!-- CBN format of the Payments by Bank report. Same look as the other
+         report templates (payments-by-bank.html): Helvetica body, serif
+         letterhead in the theme colour, faint logo watermark, un-filled
+         tables with theme-coloured headings. -->
+    <style>
+      @page {
+        size: A4;
+        margin: 5mm;
+        background-color: #f8fbff;
+      }
+      body {
+        font-family: Helvetica, Arial, sans-serif;
+        font-size: 9pt;
+        color: #1a1a1a;
+      }
+      body::before {
+        content: "";
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background-image: url("{{{logoDataUrl}}}");
+        background-size: auto 100%;
+        background-repeat: no-repeat;
+        background-position: center center;
+        opacity: 0.02;
+        z-index: -1;
+        pointer-events: none;
+      }
+
+      /* ── Letterhead (as payments-by-bank.html) ─────────── */
+      .header-wrapper {
+        display: flex;
+        align-items: flex-start;
+        margin-bottom: 8px;
+        border-bottom: 2px solid #1a1a1a;
+        padding-bottom: 5px;
+      }
+      .className {
+        flex-shrink: 0;
+        width: 30mm;
+        margin-right: 20px;
+        align-self: center;
+        font-size: 9pt;
+      }
+      .header {
+        flex-grow: 1;
+        text-align: center;
+      }
+      .header h1 {
+        font-size: 13pt;
+        font-weight: bold;
+        margin: 0 0 2px;
+        letter-spacing: 1.5px;
+        color: {{theme}};
+        font-family: "Libre Baskerville", Georgia, serif;
+      }
+      .header h2 {
+        font-size: 10pt;
+        font-weight: normal;
+        margin: 2px 0 0;
+        color: #4a4a4a;
+        font-family: "Libre Baskerville", Georgia, serif;
+      }
+      .header .acct {
+        font-size: 9pt;
+        margin-top: 3px;
+        color: #4a4a4a;
+      }
+      .header-spacer {
+        flex-shrink: 0;
+        width: 30mm;
+        margin-left: 20px;
+      }
+      .header-info {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin: 10px 0;
+        font-size: 9pt;
+      }
+      .header-info .left {
+        font-weight: bold;
+        color: {{theme}};
+        letter-spacing: 0.5px;
+      }
+
+      /* ── Letter block ──────────────────────────────────── */
+      .addr-row {
+        display: flex;
+        justify-content: space-between;
+        margin: 14px 0 12px;
+      }
+      .addr-row .to div {
+        line-height: 1.6;
+        font-weight: bold;
+      }
+      .addr-row .ref div {
+        line-height: 2.1;
+        white-space: nowrap;
+      }
+      .blank {
+        display: inline-block;
+        border-bottom: 1px solid #1a1a1a;
+        min-width: 45mm;
+      }
+      .para {
+        line-height: 1.7;
+        margin: 0 0 10px;
+        text-align: justify;
+      }
+      .refline {
+        margin: 12px 0 0;
+      }
+
+      /* ── Tables (as table.summary / table.details) ─────── */
+      table.summary,
+      table.details {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 10px 0;
+      }
+      table.summary th,
+      table.details th {
+        padding: 7px 6px;
+        text-align: left;
+        font-size: 8.5pt;
+        font-weight: 600;
+        color: {{theme}};
+        border-bottom: solid 1px {{theme}};
+      }
+      table.summary td {
+        padding: 6px;
+        border-bottom: 1px solid #e0e0e0;
+      }
+      table.details th {
+        font-size: 7.5pt;
+        padding: 6px 4px;
+      }
+      table.details td {
+        padding: 4px;
+        border-bottom: 1px solid #e0e0e0;
+        font-size: 7.5pt;
+      }
+      th.c, td.c { text-align: center; }
+      th.r, td.r { text-align: right; }
+      tr.letters td {
+        text-align: center;
+        font-size: 8pt;
+        color: #4a4a4a;
+        padding: 3px;
+      }
+      tr.total td {
+        font-weight: bold;
+        color: {{theme}};
+        border-top: 1px solid {{theme}};
+        border-bottom: 1px solid {{theme}};
+      }
+      tr { page-break-inside: avoid; }
+      thead { display: table-header-group; }
+      .amount {
+        font-family: "Courier New", monospace;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .account-no {
+        font-family: "Courier New", monospace;
+        font-weight: 600;
+      }
+
+      .words { margin: 8px 0; line-height: 1.6; }
+      .words b { text-transform: uppercase; }
+      .due {
+        font-weight: bold;
+        margin: 14px 0 10px;
+        color: {{theme}};
+        letter-spacing: 0.5px;
+      }
+
+      /* ── Signatures ────────────────────────────────────── */
+      .signs {
+        display: flex;
+        gap: 12mm;
+        margin-top: 4px;
+      }
+      .signs > div { flex: 1; }
+      .signs .head {
+        font-weight: bold;
+        color: {{theme}};
+        border-bottom: 1px solid {{theme}};
+        padding-bottom: 3px;
+        margin-bottom: 4px;
+      }
+      .signs .f { line-height: 2.4; }
+      .signs .f .blank { min-width: 50mm; }
+      .cbn-box {
+        border: 1px solid {{theme}};
+        padding: 6px 10px;
+      }
+
+      .page-break { page-break-before: always; }
+      .footer {
+        margin-top: 14px;
+        padding-top: 5px;
+        border-top: 0.5px solid #1a1a1a;
+        text-align: center;
+        font-size: 8pt;
+        color: #64748b;
+      }
+
+      @media print {
+        body {
+          print-color-adjust: exact;
+          -webkit-print-color-adjust: exact;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- ================= LETTERHEAD ================= -->
+    <div class="header-wrapper">
+      <div class="className">{{className}}</div>
+      <div class="header">
+        <h1>{{agencyName}}</h1>
+        {{#each addressLines}}<h2>{{this}}</h2>{{/each}}
+        {{#unless isLetter}}
+        <div class="acct">ACCOUNT NUMBER: {{#if cbnAccountNumber}}<b>{{cbnAccountNumber}}</b>{{else}}<span class="blank"></span>{{/if}}</div>
+        {{/unless}}
+      </div>
+      <div class="header-spacer"></div>
+    </div>
+
+    <div class="header-info">
+      <div class="left">{{#if isLetter}}CBN PAYMENT LETTER{{else}}E-PAYMENT SCHEDULE{{/if}}</div>
+      <div class="center">
+        <span>PRODUCED ON</span> <strong>{{producedDate}}</strong>
+        <span>AT</span> <strong>{{producedTime}}</strong>
+      </div>
+      <div class="period-info">FOR PERIOD: {{period}}</div>
+    </div>
+
+    {{#if isLetter}}
+    <!-- ================= COVER LETTER (DSA) ================= -->
+    <div class="refline">Ref No: <span class="blank" style="min-width: 70mm"></span></div>
+
+    <div class="addr-row">
+      <div class="to">{{#each cbnBranchLines}}<div>{{this}}</div>{{/each}}</div>
+      <div class="ref" style="align-self: flex-end">
+        <div>Date: <span class="blank"></span></div>
+      </div>
+    </div>
+
+    <p class="para">{{letterParagraph}}</p>
+
+    <table class="summary">
+      <thead>
+        <tr>
+          <th class="c" style="width: 9%">Serial</th>
+          <th style="width: 28%">Bank</th>
+          <th class="c" style="width: 14%">No. of Beneficiary</th>
+          <th class="r amount" style="width: 20%">Amount</th>
+          <th>Purpose</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="letters">{{#each letters}}<td>({{this}})</td>{{/each}}</tr>
+        {{#each banks}}
+        <tr>
+          <td class="c">{{sn}}</td>
+          <td>{{bank}}</td>
+          <td class="c">{{items}}</td>
+          <td class="r amount">&#8358;{{amount}}</td>
+          <td>{{purpose}}</td>
+        </tr>
+        {{/each}}
+        <tr class="total">
+          <td></td>
+          <td>Total</td>
+          <td class="c">{{totalItems}}</td>
+          <td class="r amount">&#8358;{{totalAmount}}</td>
+          <td>{{debitNarrationTitle}}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="due">ALL DUE PROCESS COMPLIED WITH</div>
+
+    <div class="signs">
+      <div>
+        <div class="head">Authorised Signatory</div>
+        <div class="f">Name: <span class="blank"></span></div>
+        <div class="f">Signature: <span class="blank" style="min-width: 30mm"></span> Thumb Print</div>
+        <div class="f">Date: <span class="blank"></span></div>
+        <div class="f">GSM No: <span class="blank"></span></div>
+      </div>
+      <div>
+        <div class="head">Submitted for Confirmation by</div>
+        <div class="f">Name: <span class="blank"></span></div>
+        <div class="f">Signature: <span class="blank" style="min-width: 30mm"></span> Thumb Print</div>
+        <div class="f">Date: <span class="blank"></span></div>
+        <div class="f">GSM No: <span class="blank"></span></div>
+      </div>
+    </div>
+    <div class="signs" style="margin-top: 10px">
+      <div>
+        <div class="head">Authorised Signatory</div>
+        <div class="f">Name: <span class="blank"></span></div>
+        <div class="f">Signature: <span class="blank" style="min-width: 30mm"></span> Thumb Print</div>
+        <div class="f">Date: <span class="blank"></span></div>
+        <div class="f">GSM No: <span class="blank"></span></div>
+      </div>
+      <div>
+        <div class="head">Confirmed Before Me</div>
+        <div class="f">Name: <span class="blank"></span></div>
+        <div class="f">Signature: <span class="blank" style="min-width: 30mm"></span> Thumb Print</div>
+        <div class="f">Date: <span class="blank"></span></div>
+        <div class="f">GSM No: <span class="blank"></span></div>
+      </div>
+    </div>
+
+    {{else}}
+    <!-- ================= E-PAYMENT SCHEDULE (Navy, DIA) ================= -->
+    <div class="addr-row">
+      <div class="to">{{#each cbnBranchLines}}<div>{{this}}</div>{{/each}}</div>
+      <div class="ref">
+        <div>Reference Number: <span class="blank" style="min-width: 40mm"></span></div>
+        <div>Code: <span class="blank" style="min-width: 40mm"></span></div>
+        <div>Date: <span class="blank" style="min-width: 40mm"></span></div>
+      </div>
+    </div>
+
+    <p class="para">
+      Please credit the accounts of the beneficiaries in the attached list with
+      the amounts shown against their names, and debit our account number above
+      with the total.
+    </p>
+
+    <table class="summary">
+      <thead>
+        <tr>
+          <th class="c" style="width: 9%">Serial</th>
+          <th style="width: 30%">Banks</th>
+          <th class="c" style="width: 12%">No of Items</th>
+          <th class="r amount" style="width: 20%">Amount</th>
+          <th>Purpose of Payment</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each banks}}
+        <tr>
+          <td class="c">{{sn}}</td>
+          <td>{{bank}}</td>
+          <td class="c">{{items}}</td>
+          <td class="r amount">&#8358;{{amount}}</td>
+          <td>{{purpose}}</td>
+        </tr>
+        {{/each}}
+        <tr class="total">
+          <td></td>
+          <td>TOTAL</td>
+          <td class="c">{{totalItems}}</td>
+          <td class="r amount">&#8358;{{totalAmount}}</td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="words">Amount in words: <b>{{amountWords}}</b></div>
+
+    <div class="due">ALL DUE PROCESS COMPLIED WITH</div>
+
+    <div class="signs">
+      <div>
+        <div class="head">Authorised Signatory</div>
+        <div class="f">Rank &amp; Name: <span class="blank"></span></div>
+        <div class="f">Signature &amp; Thumb Print: <span class="blank" style="min-width: 35mm"></span></div>
+        <div class="f">Date: <span class="blank"></span></div>
+        <div class="f">GSM No: <span class="blank"></span></div>
+      </div>
+      <div>
+        <div class="head">Authorised Signatory</div>
+        <div class="f">Rank &amp; Name: <span class="blank"></span></div>
+        <div class="f">Signature &amp; Thumb Print: <span class="blank" style="min-width: 35mm"></span></div>
+        <div class="f">Date: <span class="blank"></span></div>
+        <div class="f">GSM No: <span class="blank"></span></div>
+      </div>
+    </div>
+
+    <div class="signs" style="margin-top: 12px">
+      <div>
+        <div class="head">Submitted for Confirmation by Me</div>
+        <div class="f">Name: <span class="blank"></span></div>
+        <div class="f">Signature: <span class="blank"></span></div>
+        <div class="f">Date: <span class="blank"></span></div>
+      </div>
+      <div class="cbn-box">
+        <div class="head">For CBN Use Only</div>
+        <div class="f">Confirmed Before Me: <span class="blank" style="min-width: 35mm"></span></div>
+        <div class="f">Signature: <span class="blank"></span></div>
+        <div class="f">Date: <span class="blank"></span></div>
+      </div>
+    </div>
+    {{/if}}
+
+    <!-- ================= BENEFICIARY LIST ================= -->
+    <div class="page-break"></div>
+    <div class="header-wrapper">
+      <div class="className">{{className}}</div>
+      <div class="header">
+        <h1>{{agencyName}}</h1>
+        {{#each addressLines}}<h2>{{this}}</h2>{{/each}}
+      </div>
+      <div class="header-spacer"></div>
+    </div>
+    <div class="header-info">
+      <div class="left">E-PAYMENT SCHEDULE &ndash; BENEFICIARIES</div>
+      <div class="center">{{totalItems}} BENEFICIARIES | TOTAL: <strong class="amount">&#8358;{{totalAmount}}</strong></div>
+      <div class="period-info">FOR PERIOD: {{period}}</div>
+    </div>
+
+    <table class="details">
+      <thead>
+        <tr>
+          <th class="c" style="width: 5%">S/N</th>
+          <th style="width: 13%">Bank</th>
+          <th class="c" style="width: 6%">Code</th>
+          <th>Beneficiary Name</th>
+          <th style="width: 12%">Account No</th>
+          <th class="r" style="width: 12%">Amount</th>
+          <th class="c" style="width: 5%">CR/DR</th>
+          <th style="width: 13%">Narration</th>
+          <th style="width: 10%">Reference</th>
+          <th class="c" style="width: 8%">Date</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each details}}
+        <tr>
+          <td class="c">{{sn}}</td>
+          <td>{{bank}}</td>
+          <td class="c">{{code}}</td>
+          <td>{{name}}</td>
+          <td class="account-no">{{account}}</td>
+          <td class="r amount">&#8358;{{amount}}</td>
+          <td class="c">CR</td>
+          <td>{{../detailNarration}}</td>
+          <td>{{../reference}}</td>
+          <td class="c">{{../valueDate}}</td>
+        </tr>
+        {{/each}}
+        {{#if addDebitLine}}
+        <tr class="total">
+          <td></td>
+          <td>CBN</td>
+          <td></td>
+          <td></td>
+          <td class="account-no">{{cbnAccountNumber}}</td>
+          <td class="r amount">&#8358;{{totalAmount}}</td>
+          <td class="c">DR</td>
+          <td>{{debitNarration}}</td>
+          <td>{{reference}}</td>
+          <td class="c">{{valueDate}}</td>
+        </tr>
+        {{else}}
+        <tr class="total">
+          <td></td>
+          <td colspan="4">TOTAL ({{totalItems}} BENEFICIARIES)</td>
+          <td class="r amount">&#8358;{{totalAmount}}</td>
+          <td colspan="4"></td>
+        </tr>
+        {{/if}}
+      </tbody>
+    </table>
+
+    <div class="footer">{{agencyName}} &middot; CBN E-Payment Schedule &middot; {{period}}</div>
+  </body>
+</html>

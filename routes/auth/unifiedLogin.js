@@ -51,6 +51,8 @@ const crypto = require("crypto");
 const router = express.Router();
 const jwt = require("jsonwebtoken");
 const pool = require("../../config/db");
+const verifyToken = require("../../middware/authentication");
+const { formatDisplayName, currentDisplayName } = require("../../utils/displayName");
 const config = require("../../config");
 const EmailProvider = require("../../providers/email");
 const TermiiEmailProvider = require("../../providers/email.api");
@@ -291,15 +293,8 @@ router.post("/pre-login", async (req, res) => {
     const userType = capabilities.can_payroll ? "PAYROLL_ADMIN" : "PERSONNEL";
 
     // ── 4. Build full name ────────────────────────────────────
-    const full_name = [
-      // a rank already ending in "." ("Maj Gen.") must not get a second one
-      emp.Title ? emp.Title.trim().replace(/\.+$/, "") + "." : null,
-      emp.Surname,
-      emp.OtherName ? emp.OtherName.trim().charAt(0) + "." : null,
-    ]
-      .filter(Boolean)
-      .map((s) => s.trim())
-      .join(" ");
+    // "Rank Surname O." (utils/displayName.js, shared with the dashboard)
+    const full_name = formatDisplayName(emp);
 
     // ── 5. Pull payroll role + class if admin ─────────────────
     // Keeps token compatible with existing verifyToken middleware
@@ -378,6 +373,14 @@ router.post("/pre-login", async (req, res) => {
 // Clears token from hr_employees.
 // Payroll logout (users.token) is handled by POST /api/users/logout.
 // ─────────────────────────────────────────────────────────────
+// CURRENT DISPLAY NAME
+// The name in the token is fixed at login; this reads hr_employees now so
+// the greeting and header follow a rank or name change straight away.
+router.get("/me/display-name", verifyToken, async (req, res) => {
+  const full_name = await currentDisplayName(req.user_id, req.user_fullname);
+  res.json({ user_id: req.user_id, full_name });
+});
+
 router.post("/logout", async (req, res) => {
   const bearerHeader = req.headers["authorization"];
   const token = bearerHeader?.startsWith("Bearer ")
