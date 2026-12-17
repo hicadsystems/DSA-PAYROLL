@@ -686,6 +686,19 @@
   async function loadCompanyLogo() {
     if (!currentSystemId) return;
 
+    // The server decodes every stored shape of company_image (data URL, base64
+    // text, BLOB bytes) and falls back to photos/logo.png, so show its logo URL
+    // instead of decoding here (a BLOB holding base64 text came out broken).
+    const logoEl = document.getElementById("companyLogo");
+    if (logoEl) {
+      logoEl.onerror = () => {
+        logoEl.onerror = null;
+        setDefaultLogo(logoEl);
+      };
+      logoEl.src = "/company/branding/logo?t=" + Date.now();
+      return;
+    }
+
     try {
       const token = localStorage.getItem("token");
       const response = await auth.fetchWithAuth(
