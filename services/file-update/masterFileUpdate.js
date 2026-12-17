@@ -1,4 +1,5 @@
 const pool = require('../../config/db');
+const companySettings = require('../../controllers/helpers/companySettings');
 const { startLog, updateLog } = require('../helpers/logService');
 
 exports.runUpdates = async (year, month, indicator, user, userId) => {
@@ -29,6 +30,7 @@ exports.runUpdates = async (year, month, indicator, user, userId) => {
       `UPDATE py_stdrate SET mth = ?, ord = ? WHERE type = 'BT05'`,
       [month, year]
     );
+    await companySettings.syncProcessPeriod(year, month);
 
     console.log('Running sp_extractrec_optimized...');
     const [extractResult] = await connection.query(

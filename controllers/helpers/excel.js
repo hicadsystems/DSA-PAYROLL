@@ -1,12 +1,16 @@
 const ExcelJS = require("exceljs");
+const companySettings = require("./companySettings");
+const { setDownloadHeaders } = require("./exportFilename");
 
 // ============================================
 // CONFIGURATION
 // ============================================
 const EXCEL_CONFIG = {
+  // Filled from the Company Profile (py_paysystem) before every workbook;
+  // these are only the first-use fallbacks.
   company: {
-    name: "DEFENCE SPACE ADMINISTRATION",
-    address: "OBASANJO SPACE CENTRE, ABUJA",
+    name: companySettings.DEFAULT_NAME,
+    address: companySettings.DEFAULT_ADDRESS,
   },
   colors: {
     primary: "1e40af", // Blue for headers
@@ -29,6 +33,35 @@ const EXCEL_CONFIG = {
 class GenericExcelExporter {
   constructor(config = {}) {
     this.config = { ...EXCEL_CONFIG, ...config };
+    this._companyFromCaller = !!config.company;
+  }
+
+  /** Load name/address/logo from the Company Profile (cached there). */
+  async loadCompany() {
+    if (this._companyFromCaller) return this.config.company;
+    const p = await companySettings.getProfile();
+    this.config = {
+      ...this.config,
+      company: {
+        name: p.name,
+        address: p.address,
+        logoBuffer: p.logoBuffer,
+        logoExtension: p.logoExtension,
+      },
+    };
+    return this.config.company;
+  }
+
+  /** Company name (bold) with the address under it, in one header cell. */
+  companyHeaderValue() {
+    const c = this.config.company || {};
+    if (!c.address) return c.name;
+    return {
+      richText: [
+        { text: c.name, font: { size: 14, bold: true, color: { argb: this.config.colors.primary } } },
+        { text: "\n" + c.address, font: { size: 10, color: { argb: "4a4a4a" } } },
+      ],
+    };
   }
 
   /**
@@ -57,8 +90,9 @@ class GenericExcelExporter {
       sheetName = "Report",
     } = options;
 
+    await this.loadCompany();
     const workbook = new ExcelJS.Workbook();
-    workbook.creator = "Payroll System";
+    workbook.creator = this.config.company.name || "Payroll System";
     workbook.created = new Date();
 
     const worksheet = workbook.addWorksheet(sheetName, {
@@ -132,13 +166,14 @@ class GenericExcelExporter {
     // Company name
     worksheet.mergeCells(row, 1, row, columnCount);
     const companyCell = worksheet.getCell(row, 1);
-    companyCell.value = this.config.company.name;
+    companyCell.value = this.companyHeaderValue();
     companyCell.font = {
       size: 14,
       bold: true,
       color: { argb: this.config.colors.primary },
     };
-    companyCell.alignment = { horizontal: "center", vertical: "middle" };
+    companyCell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+    if (this.config.company.address) worksheet.getRow(row).height = 34;
     row++;
 
     // Report title
@@ -397,11 +432,13 @@ class GenericExcelExporter {
    * Export workbook to response
    */
   async exportToResponse(workbook, res, filename) {
-    res.setHeader(
-      "Content-Type",
+    let name = String(filename || "report.xlsx");
+    if (!/\.xlsx?$/i.test(name)) name += ".xlsx";
+    setDownloadHeaders(
+      res,
+      name,
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     );
-    res.setHeader("Content-Disposition", `attachment; filename=${filename}`);
     await workbook.xlsx.write(res);
     res.end();
   }
@@ -432,8 +469,9 @@ class GenericExcelExporter {
       summarySheetName = "Summary",
     } = options;
 
+    await this.loadCompany();
     const workbook = new ExcelJS.Workbook();
-    workbook.creator = "Payroll System";
+    workbook.creator = this.config.company.name || "Payroll System";
     workbook.created = new Date();
 
     // Group the data
@@ -464,13 +502,14 @@ class GenericExcelExporter {
       // Company name
       worksheet.mergeCells(row, 1, row, columns.length);
       const companyCell = worksheet.getCell(row, 1);
-      companyCell.value = this.config.company.name;
+      companyCell.value = this.companyHeaderValue();
       companyCell.font = {
         size: 14,
         bold: true,
         color: { argb: this.config.colors.primary },
       };
-      companyCell.alignment = { horizontal: "center", vertical: "middle" };
+      companyCell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+      if (this.config.company.address) worksheet.getRow(row).height = 34;
       row++;
 
       // Report title

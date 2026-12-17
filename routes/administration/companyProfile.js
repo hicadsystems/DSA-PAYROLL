@@ -2,6 +2,48 @@ const express = require('express');
 const router = express.Router();
 const pool = require('../../config/db'); // Your MySQL connection
 const verifyToken = require('../../middware/authentication');
+const companySettings = require('../../controllers/helpers/companySettings');
+
+// ---------------------------------------------------------------------------
+// PUBLIC BRANDING (no login needed: the login screen uses it too)
+// Only name / address / code / period and the logo — never e-mail settings.
+// ---------------------------------------------------------------------------
+router.get('/branding', async (req, res) => {
+  try {
+    const p = await companySettings.getProfile();
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({
+      success: true,
+      data: {
+        name: p.name,
+        address: p.address,
+        addressLines: p.addressLines,
+        code: p.code,
+        processYear: p.processYear,
+        processMonth: p.processMonth,
+        logoUrl: `/company/branding/logo?v=${p.logoVersion}`,
+        hasCustomLogo: p.hasCustomLogo,
+      },
+    });
+  } catch (error) {
+    console.error('Error reading company branding:', error);
+    res.status(500).json({ success: false, error: 'Failed to read company branding' });
+  }
+});
+
+router.get('/branding/logo', async (req, res) => {
+  try {
+    const p = await companySettings.getProfile();
+    if (!p.logoBuffer) return res.status(404).end();
+    res.setHeader('Content-Type', p.logoMime || 'image/png');
+    // The URL carries ?v=<hash of the image>, so a new logo gets a new URL.
+    res.setHeader('Cache-Control', req.query.v ? 'public, max-age=86400' : 'no-cache');
+    res.send(p.logoBuffer);
+  } catch (error) {
+    console.error('Error serving company logo:', error);
+    res.status(500).end();
+  }
+});
 
 // CREATE - Add new pay system
 router.post('/paysystem', verifyToken, async (req, res) => {
@@ -28,6 +70,8 @@ router.post('/paysystem', verifyToken, async (req, res) => {
       email, box, tel, serveraddr, serverport, email_pword,
       mthly_tax, runtype, company_image, notes
     ]);
+
+    companySettings.clearCache();
 
     res.status(201).json({
       success: true,
@@ -121,49 +165,44 @@ router.put('/paysystem/:id', verifyToken, async (req, res) => {
       });
     }
 
-    const {
-      comp_code, comp_name, Address, Processyear, processmonth,
-      createdby, salaryscale, retireage, hrlink, town, lg, state,
-      email, box, tel, serveraddr, serverport, email_pword,
-      mthly_tax, runtype, company_image, notes
-    } = req.body;
-
-    const query = `
-      UPDATE py_paysystem SET
-        comp_code = ?, comp_name = ?, Address = ?, Processyear = ?,
-        processmonth = ?, createdby = ?, salaryscale = ?, retireage = ?,
-        hrlink = ?, town = ?, lg = ?, state = ?, email = ?, box = ?,
-        tel = ?, serveraddr = ?, serverport = ?, email_pword = ?,
-        mthly_tax = ?, runtype = ?, company_image = ?, notes = ?
-      WHERE Id = ?
-    `;
-
-    // Convert all undefined values to null
-    const params = [
-      comp_code ?? null,
-      comp_name ?? null,
-      Address ?? null,
-      Processyear ?? null,
-      processmonth ?? null,
-      createdby ?? null,
-      salaryscale ?? null,
-      retireage ?? null,
-      hrlink ?? null,
-      town ?? null,
-      lg ?? null,
-      state ?? null,
-      email ?? null,
-      box ?? null,
-      tel ?? null,
-      serveraddr ?? null,
-      serverport ?? null,
-      email_pword ?? null,
-      mthly_tax ?? null,
-      runtype ?? null,
-      company_image ?? null,
-      notes ?? null,
-      id
+    // Processing month/year follow the payroll period (py_stdrate BT05) and
+    // are written by month-end / period changes only, so they are not taken
+    // from the form. company_image is only replaced when a new image string
+    // is sent (a Buffer echoed back from GET must not overwrite the logo).
+    const editable = [
+      'comp_code', 'comp_name', 'Address', 'createdby', 'salaryscale',
+      'retireage', 'hrlink', 'town', 'lg', 'state', 'email', 'box', 'tel',
+      'serveraddr', 'serverport', 'email_pword', 'mthly_tax', 'runtype', 'notes',
     ];
+    const body = req.body || {};
+    const has = (f) => Object.prototype.hasOwnProperty.call(body, f);
+
+    if (has('comp_name') && !String(body.comp_name ?? '').trim()) {
+      return res.status(400).json({ success: false, error: 'Company name cannot be empty' });
+    }
+
+    const sets = [];
+    const params = [];
+    for (const field of editable) {
+      if (!has(field)) continue;
+      let value = body[field];
+      if (value !== null && typeof value === 'object') continue; // never bind objects
+      if (value === undefined || value === '') value = null;
+      if (typeof value === 'string') value = value.trim();
+      sets.push(`${field} = ?`);
+      params.push(value);
+    }
+    if (typeof body.company_image === 'string' && body.company_image.trim()) {
+      sets.push('company_image = ?');
+      params.push(body.company_image.trim());
+    }
+
+    if (sets.length === 0) {
+      return res.status(400).json({ success: false, error: 'Nothing to update' });
+    }
+
+    const query = `UPDATE py_paysystem SET ${sets.join(', ')} WHERE Id = ?`;
+    params.push(id);
 
     const [result] = await pool.query(query, params);
 
@@ -173,6 +212,8 @@ router.put('/paysystem/:id', verifyToken, async (req, res) => {
         error: 'Pay system not found'
       });
     }
+
+    companySettings.clearCache();
 
     res.json({
       success: true,
@@ -201,6 +242,8 @@ router.delete('/paysystem/:id', verifyToken, async (req, res) => {
         error: 'Pay system not found'
       });
     }
+
+    companySettings.clearCache();
 
     res.json({
       success: true,
