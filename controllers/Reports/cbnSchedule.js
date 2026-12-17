@@ -299,6 +299,7 @@ function addUploadSheet(workbook, rows, valueDate) {
 async function sendExcel(rows, filters, req, res) {
   const valueDate = todayDDMMYYYY();
   const exporter = new GenericExcelExporter();
+  await exporter.loadCompany(); // agency name/address for the sheet headers
   const workbook = new ExcelJS.Workbook();
   const profile = await companySettings.getProfile();
   workbook.creator = profile.name.toUpperCase();
