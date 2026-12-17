@@ -300,6 +300,7 @@
   const auth = window.authService;
   let stateData = [];
   let geozoneData = [];
+  let geozoneLoadAttempted = false;
   let originalStateData = null;
   let editingStateId = null;
   let pendingDeleteStateId = null;
@@ -621,10 +622,13 @@
     const { currentData } = getPaginationData();
 
     // Check if geozoneData is loaded
-    if (!geozoneData || geozoneData.length === 0) {
-      loadAllDropdowns().then(() => {
-        renderStateTable();
-      });
+    // Load geozones once. If the list is still empty (none set up, or the request
+    // failed), show the table with the raw codes instead of retrying forever.
+    if ((!geozoneData || geozoneData.length === 0) && !geozoneLoadAttempted) {
+      geozoneLoadAttempted = true;
+      loadAllDropdowns()
+        .catch((err) => console.error("Geozone load failed:", err))
+        .finally(() => renderStateTable());
       return;
     }
 

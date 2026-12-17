@@ -138,7 +138,7 @@ class TaxReportController extends BaseReportController {
 
     // Period info
     if (data.length > 0) {
-      worksheet.mergeCells(titleColspan.replace('1', '2'));
+      worksheet.mergeCells(titleColspan.replace(/1/g, '2'));
       const periodCell = worksheet.getCell('A2');
       periodCell.value = `Period: ${this.getMonthName(data[0].month)} ${data[0].year}`;
       periodCell.font = { size: 12, bold: true };
@@ -154,7 +154,7 @@ class TaxReportController extends BaseReportController {
 
     if (isSummary) {
       // Summary columns
-      worksheet.columns = [
+      const columnDefs = [
         { header: 'Tax State', key: 'tax_state', width: 25 },
         { header: 'State Code', key: 'tax_state_code', width: 12 },
         { header: 'Employee Count', key: 'employee_count', width: 18 },
@@ -169,6 +169,9 @@ class TaxReportController extends BaseReportController {
         { header: 'Employees w/ Tax', key: 'employees_with_tax', width: 18 },
         { header: 'Avg Tax Rate %', key: 'avg_tax_rate', width: 15 }
       ];
+      // Headers go in row 4 (styled below); a header in worksheet.columns would overwrite the title in row 1
+      worksheet.columns = columnDefs.map(({ key, width }) => ({ key, width }));
+      worksheet.getRow(4).values = columnDefs.map((c) => c.header);
 
       // Style header row (row 4)
       const headerRow = worksheet.getRow(4);
@@ -250,7 +253,7 @@ class TaxReportController extends BaseReportController {
 
     } else {
       // Detailed columns
-      worksheet.columns = [
+      const columnDefs = [
         { header: 'Employee ID', key: 'employee_id', width: 15 },
         { header: 'Full Name', key: 'full_name', width: 35 },
         { header: 'Grade', key: 'gradelevel', width: 12 },
@@ -265,6 +268,9 @@ class TaxReportController extends BaseReportController {
         { header: 'Bank', key: 'Bankcode', width: 20 },
         { header: 'Account Number', key: 'BankACNumber', width: 20 }
       ];
+      // Headers go in row 4 (styled below); a header in worksheet.columns would overwrite the title in row 1
+      worksheet.columns = columnDefs.map(({ key, width }) => ({ key, width }));
+      worksheet.getRow(4).values = columnDefs.map((c) => c.header);
 
       // Style header row (row 4)
       const headerRow = worksheet.getRow(4);
