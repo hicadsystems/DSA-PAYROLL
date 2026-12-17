@@ -21,6 +21,7 @@
 const path = require("path");
 const ExcelJS = require("exceljs");
 const companySettings = require("../helpers/companySettings");
+const { GenericExcelExporter } = require("../helpers/excel");
 const cbnConfig = require("../../config/cbn-schedule");
 
 const MONTHS = [
@@ -145,25 +146,105 @@ function fileTag(filters) {
   return `${str(filters.month).padStart(2, "0")}_${str(filters.year)}`;
 }
 
-// ── Excel upload sheet ────────────────────────────────────────────────────
+// ── Excel ─────────────────────────────────────────────────────────────────
+// Sheets, in order:
+//   1. "CBN Schedule": the beneficiary list in the house style of every other
+//      export (GenericExcelExporter: agency header, coloured column headings,
+//      alternating rows, totals row).
+//   2. "Cover Letter" (agencies with excel.letterSheet, DSA): the letter to
+//      the Branch Controller, same house style.
+//   3. "CBN Upload": the bare upload list CBN takes: no title or heading
+//      rows, so it must stay plain. DSA's keeps the borders and large font
+//      of the DSA sample.
+const LIGHT = { style: "thin", color: { argb: "FFD1D5DB" } };
+const LIGHT_BOX = { top: LIGHT, bottom: LIGHT, left: LIGHT, right: LIGHT };
 const THIN = { style: "thin" };
 const BOX = { top: THIN, bottom: THIN, left: THIN, right: THIN };
 
-async function sendExcel(rows, filters, res) {
-  const valueDate = todayDDMMYYYY();
-  const xl = cbnConfig.excel || {};
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = cbnConfig.agencyName;
-  workbook.created = new Date();
-  const ws = workbook.addWorksheet("CBN Upload");
+function addScheduleSheet(workbook, exporter, rows, filters, valueDate) {
+  const ws = workbook.addWorksheet("CBN Schedule", {
+    pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+  const columns = [
+    { header: "S/N", key: "sn", width: 7, align: "center" },
+    { header: "Bank", key: "bank", width: 26 },
+    { header: "CBN Code", key: "code", width: 11, align: "center", numFmt: "@" },
+    { header: "Beneficiary Name", key: "name", width: 38 },
+    { header: "Account No", key: "account", width: 16, numFmt: "@" },
+    { header: "Amount", key: "amount", width: 18, align: "right", numFmt: "\u20A6#,##0.00" },
+    { header: "CR/DR", key: "crdr", width: 8, align: "center" },
+    { header: "Narration", key: "narration", width: 26 },
+    { header: "Reference", key: "reference", width: 20 },
+    { header: "Value Date", key: "date", width: 12, align: "center" },
+  ];
+  columns.forEach((c, i) => (ws.getColumn(i + 1).width = c.width));
 
+  let row = exporter.addHeaderSection(
+    ws,
+    "CBN E-PAYMENT SCHEDULE",
+    `${cbnConfig.purpose} ${periodText(filters)}`.trim(),
+    { year: filters.year, month: filters.month },
+    null,
+    columns.length,
+  );
+  exporter.addColumnHeaders(ws, columns, row);
+  ws.views = [{ state: "frozen", ySplit: row, topLeftCell: `A${row + 1}` }];
+  row++;
+
+  const data = rows.map((r, i) => ({
+    sn: i + 1,
+    bank: r.bank,
+    code: r.code,
+    name: r.name,
+    account: r.account,
+    amount: r.amount,
+    crdr: "CR",
+    narration: cbnConfig.detailNarration,
+    reference: cbnConfig.reference,
+    date: valueDate,
+  }));
+  const total = round2(rows.reduce((s, r) => s + r.amount, 0));
+  if (cbnConfig.addDebitLine) {
+    data.push({
+      sn: "",
+      bank: "CBN",
+      code: "",
+      name: "",
+      account: str(cbnConfig.cbnAccountNumber),
+      amount: total,
+      crdr: "DR",
+      narration: cbnConfig.debitNarration,
+      reference: cbnConfig.reference,
+      date: valueDate,
+    });
+  }
+  // addDataRows blanks zero cells; keep a zero amount visible as 0.00
+  const next = exporter.addDataRows(ws, data, columns, row);
+  data.forEach((d, i) => {
+    if (d.amount === 0) ws.getCell(row + i, 6).value = 0;
+  });
+  if (cbnConfig.addDebitLine) {
+    const dr = ws.getRow(next - 1);
+    for (let c = 1; c <= columns.length; c++) dr.getCell(c).font = { bold: true };
+  }
+
+  exporter.addTotalsRow(
+    ws,
+    { label: `TOTAL (${rows.length} BENEFICIARIES)`, values: { 6: total } },
+    columns,
+    next,
+  );
+}
+
+function addUploadSheet(workbook, rows, valueDate) {
+  const xl = cbnConfig.excel || {};
+  const ws = workbook.addWorksheet("CBN Upload");
   for (const r of rows) {
     ws.addRow([
       r.bank, r.code, r.name, r.account, r.amount, "CR",
       cbnConfig.detailNarration, cbnConfig.reference, valueDate,
     ]);
   }
-
   if (cbnConfig.addDebitLine) {
     const total = round2(rows.reduce((s, r) => s + r.amount, 0));
     const dr = ws.addRow([
@@ -190,8 +271,18 @@ async function sendExcel(rows, filters, res) {
       [36, 14, 50, 21, 20, 8, 70, 34, 17].forEach((w, i) => (ws.getColumn(i + 1).width = w));
     }
   }
+}
 
-  if (xl.letterSheet) addLetterSheet(workbook, rows, filters);
+async function sendExcel(rows, filters, res) {
+  const valueDate = todayDDMMYYYY();
+  const exporter = new GenericExcelExporter();
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = cbnConfig.agencyName;
+  workbook.created = new Date();
+
+  addScheduleSheet(workbook, exporter, rows, filters, valueDate);
+  if ((cbnConfig.excel || {}).letterSheet) addLetterSheet(workbook, exporter, rows, filters);
+  addUploadSheet(workbook, rows, valueDate);
 
   res.setHeader(
     "Content-Type",
@@ -224,132 +315,122 @@ function letterParagraph(total) {
   );
 }
 
-// Cover letter as an Excel sheet (DSA): per-bank totals, blanks to fill by hand
-function addLetterSheet(workbook, rows, filters) {
+// Cover letter as an Excel sheet (DSA), styled like the other exports
+function addLetterSheet(workbook, exporter, rows, filters) {
   const { purpose, banks, total } = letterFigures(rows, filters);
-  const theme = str(cbnConfig.theme).replace("#", "").toUpperCase() || "000000";
-  const FONT = "Century Gothic";
+  const primary = exporter.config.colors.primary;
   const ws = workbook.addWorksheet("Cover Letter", {
     pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
-  [9, 30, 16, 24, 46].forEach((w, i) => (ws.getColumn(i + 1).width = w));
-  const f = (size, bold = false, color) => ({ name: FONT, size, bold, ...(color ? { color: { argb: "FF" + color } } : {}) });
-  let r = 1;
-  const line = (text, opts = {}) => {
-    ws.mergeCells(r, 1, r, 5);
-    const c = ws.getCell(r, 1);
-    c.value = text;
-    c.font = opts.font || f(14);
-    c.alignment = { horizontal: opts.align || "left", vertical: "middle", wrapText: !!opts.wrap };
-    if (opts.height) ws.getRow(r).height = opts.height;
-    r++;
-  };
+  const columns = [
+    { header: "Serial", key: "sn", width: 9, align: "center" },
+    { header: "Bank", key: "bank", width: 30 },
+    { header: "No. of Beneficiary", key: "items", width: 16, align: "center", wrapText: true },
+    { header: "Amount", key: "amount", width: 20, align: "right", numFmt: "\u20A6#,##0.00" },
+    { header: "Purpose", key: "purpose", width: 40, wrapText: true },
+  ];
+  columns.forEach((c, i) => (ws.getColumn(i + 1).width = c.width));
 
-  line(cbnConfig.agencyName, { font: f(22, true, theme), align: "center", height: 32 });
-  for (const a of cbnConfig.addressLines || []) line(a, { font: f(12, true), align: "center" });
-  r++;
-  line("Ref No: ");
-  r++;
+  // Agency name / title / period, as every other export
+  let r = exporter.addHeaderSection(
+    ws, "CBN PAYMENT LETTER", null, { year: filters.year, month: filters.month }, null, columns.length,
+  );
+
+  const text = (row, col, value, font = {}) => {
+    const c = ws.getCell(row, col);
+    c.value = value;
+    c.font = { size: 10, ...font };
+    return c;
+  };
+  text(r, 1, "Ref No: ");
+  r += 2;
   const branch = cbnConfig.cbnBranchLines || [];
   branch.forEach((b, i) => {
-    ws.getCell(r, 1).value = b;
-    ws.getCell(r, 1).font = f(14, true);
-    if (i === branch.length - 1) {
-      ws.getCell(r, 5).value = "Date: ";
-      ws.getCell(r, 5).font = f(14);
-    }
+    text(r, 1, b, { bold: true });
+    if (i === branch.length - 1) text(r, 5, "Date: ");
     r++;
   });
   r++;
-  line(letterParagraph(total), { wrap: true, height: 92 });
-  r++;
+  ws.mergeCells(r, 1, r, columns.length);
+  const p = text(r, 1, letterParagraph(total));
+  p.alignment = { wrapText: true, vertical: "top" };
+  ws.getRow(r).height = 48;
+  r += 2;
 
-  const head = ["Serial", "Bank", "No. of Beneficiary", "Amount (\u20A6)", "Purpose"];
-  const headRow = ws.getRow(r);
-  head.forEach((h, i) => {
-    const c = headRow.getCell(i + 1);
-    c.value = h;
-    c.font = f(14, true, "FFFFFF");
-    c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF" + theme } };
-    c.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-    c.border = BOX;
-  });
-  headRow.height = 40;
+  exporter.addColumnHeaders(ws, columns, r);
   r++;
   const lettersRow = ws.getRow(r);
-  head.forEach((_, i) => {
+  columns.forEach((_, i) => {
     const c = lettersRow.getCell(i + 1);
     c.value = `(${LETTERS[i]})`;
-    c.font = f(14, true);
+    c.font = { size: 9, color: { argb: "FF4A4A4A" } };
     c.alignment = { horizontal: "center" };
-    c.border = BOX;
+    c.border = LIGHT_BOX;
   });
   r++;
-  banks.forEach((b, i) => {
-    const row = ws.getRow(r++);
-    [i + 1, b.bank, b.items, b.amount, purpose].forEach((v, k) => {
-      const c = row.getCell(k + 1);
-      c.value = v;
-      c.font = f(14);
-      c.border = BOX;
-      c.alignment = {
-        vertical: "middle",
-        wrapText: k === 4,
-        indent: k === 1 || k === 3 || k === 4 ? 1 : 0,
-        horizontal: k === 0 || k === 2 ? "center" : k === 3 ? "right" : "left",
-      };
-    });
-    row.getCell(4).numFmt = "#,##0.00";
-    row.height = 40;
-  });
-  const tot = ws.getRow(r++);
-  ["", "Total", rows.length, total, cbnConfig.debitNarration || ""].forEach((v, k) => {
-    const c = tot.getCell(k + 1);
-    c.value = v;
-    c.font = f(14, true, k === 4 ? undefined : theme);
-    c.border = BOX;
-    c.alignment = {
-      vertical: "middle",
-      indent: k === 1 || k === 3 || k === 4 ? 1 : 0,
-      horizontal: k === 2 ? "center" : k === 3 ? "right" : "left",
-    };
-  });
-  tot.getCell(4).numFmt = "#,##0.00";
-  tot.height = 26;
-  r++;
+  const data = banks.map((b, i) => ({ sn: i + 1, bank: b.bank, items: b.items, amount: b.amount, purpose }));
+  r = exporter.addDataRows(ws, data, columns, r);
+  exporter.addTotalsRow(
+    ws,
+    { label: "Total", values: { 3: rows.length, 4: total } },
+    columns,
+    r,
+  );
+  ws.getCell(r, 3).numFmt = "0";
+  ws.getCell(r, 3).alignment = { horizontal: "center" };
+  ws.getCell(r, 5).value = cbnConfig.debitNarration || "";
+  ws.getCell(r, 5).font = { bold: true };
+  r += 2;
 
-  line("ALL DUE PROCESS COMPLIED WITH", { font: f(14, true) });
-  r++;
-  const pair = (left, right, bold = false) => {
-    ws.mergeCells(r, 1, r, 3);
-    ws.getCell(r, 1).value = left;
-    ws.getCell(r, 1).font = f(14, bold);
+  text(r, 1, "ALL DUE PROCESS COMPLIED WITH", { bold: true, color: { argb: primary } });
+  r += 2;
+  const pair = (left, right, head = false) => {
+    ws.mergeCells(r, 1, r, 2);
     ws.mergeCells(r, 4, r, 5);
-    ws.getCell(r, 4).value = right;
-    ws.getCell(r, 4).font = f(14, bold);
-    ws.getRow(r).height = bold ? 22 : 28;
+    const font = head ? { bold: true, color: { argb: primary } } : {};
+    const a = text(r, 1, left, font);
+    const b = text(r, 4, right, font);
+    if (head) {
+      const line = { bottom: { style: "thin", color: { argb: primary } } };
+      a.border = line;
+      b.border = line;
+    }
+    ws.getRow(r).height = head ? 20 : 24;
     r++;
   };
   const block = (leftHead, rightHead) => {
     pair(leftHead, rightHead, true);
     pair("Name: ", "Name: ");
-    pair("Signature: ____________     Thumb Print", "Signature: ____________     Thumb Print");
+    pair("Signature: ______________   Thumb Print", "Signature: ______________   Thumb Print");
     pair("Date: ", "Date: ");
     pair("GSM No: ", "GSM No: ");
     r++;
   };
-  block("Authorised Signatory:", "Submitted for Confirmation by:");
-  block("Authorised Signatory:", "Confirmed Before Me:");
+  block("Authorised Signatory", "Submitted for Confirmation by");
+  block("Authorised Signatory", "Confirmed Before Me");
 }
 
 // ── PDF: E-Payment Schedule + beneficiary list ───────────────────────────
-async function sendPdf(controller, rows, filters, res) {
+async function sendPdf(controller, rows, filters, req, res) {
   const { period, purpose, banks, total } = letterFigures(rows, filters);
   const valueDate = todayDDMMYYYY();
   const image = await companySettings.getSettingsFromFile("./public/photos/logo.png");
 
   const isLetter = cbnConfig.letterStyle === "letter";
+  const isMultiClass = filters.allClasses === "true" || filters.allClasses === true;
+  let className = "";
+  try {
+    className = isMultiClass
+      ? filters.specificClass || "All Classes"
+      : (await controller.getDatabaseNameFromRequest(req)) || "";
+  } catch (e) {
+    className = "";
+  }
+  const now = new Date();
   const templateData = {
+    className,
+    producedDate: now.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
+    producedTime: now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
     theme: str(cbnConfig.theme) || "#000000",
     isLetter,
     letterParagraph: isLetter ? letterParagraph(total) : "",
@@ -393,10 +474,10 @@ async function sendPdf(controller, rows, filters, res) {
     {
       format: "A4",
       landscape: false,
-      marginTop: "10mm",
-      marginBottom: "10mm",
-      marginLeft: "10mm",
-      marginRight: "10mm",
+      marginTop: "5mm",
+      marginBottom: "5mm",
+      marginLeft: "5mm",
+      marginRight: "5mm",
     },
   );
 
@@ -409,14 +490,14 @@ async function sendPdf(controller, rows, filters, res) {
 }
 
 // Entry point used by ReportController.generatePaymentsByBank
-async function generate(controller, data, filters, format, res) {
+async function generate(controller, data, filters, format, req, res) {
   const isMultiClass = filters.allClasses === "true" || filters.allClasses === true;
   const rows = flattenRows(data, isMultiClass);
   if (rows.length === 0) {
     throw new Error("No data available for the selected filters");
   }
   if (format === "excel") return sendExcel(rows, filters, res);
-  return sendPdf(controller, rows, filters, res);
+  return sendPdf(controller, rows, filters, req, res);
 }
 
 module.exports = { generate, amountInWords, flattenRows, bankSummary };

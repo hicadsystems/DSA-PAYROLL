@@ -913,7 +913,7 @@ class ReportController extends BaseReportController {
           filters.allClasses === "true" || filters.allClasses === true
             ? result.data
             : result;
-        return await cbnSchedule.generate(this, rows, filters, format, res);
+        return await cbnSchedule.generate(this, rows, filters, format, req, res);
       }
 
       // Check if it's a multi-class result
