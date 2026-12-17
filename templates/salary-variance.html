@@ -227,7 +227,7 @@
         <!-- Employees under this pay type -->
         {{#each this.values}}
         <tr>
-          <td>{{this.employee_id}}</td>
+          <td style="white-space: nowrap">{{this.employee_id}}</td>
           <td>{{this.title}} {{this.Title}}</td>
           <td style="white-space: nowrap">{{this.full_name}}</td>
           <td class="currency">₦{{formatCurrency this.old_amount}}</td>

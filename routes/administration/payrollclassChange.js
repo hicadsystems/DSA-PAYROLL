@@ -151,7 +151,7 @@ async function discoverMigrationTables(connection, database) {
          WHERE table_schema = ? 
          AND table_name = ?
          AND (
-           COLUMN_NAME REGEXP '^[Ee]mpl_?[Ii][Dd]$'
+           COLUMN_NAME REGEXP '^[Ee]mpl_{0,1}[Ii][Dd]$'
            OR COLUMN_NAME REGEXP '^his_[Ee]mpno$'
            OR COLUMN_NAME = 'doc_numb'
            OR COLUMN_NAME = 'numb'

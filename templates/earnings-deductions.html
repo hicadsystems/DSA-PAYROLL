@@ -313,8 +313,8 @@
         <table class="details">
           <thead>
             <tr>
-              <th style="width: 15%">Service No.</th>
-              <th style="width: 45%">Full Name</th>
+              <th style="width: 20%">Service No.</th>
+              <th style="width: 40%">Full Name</th>
               <th style="width: 20%">Rank</th>
               <th class="amount" style="width: 20%">Amount</th>
             </tr>
@@ -322,7 +322,7 @@
           <tbody>
             {{#each employees}}
             <tr>
-              <td class="employee-id">{{his_empno}}</td>
+              <td class="employee-id" style="white-space: nowrap">{{his_empno}}</td>
               <td>{{fullname}}</td>
               <td>{{rank}}</td>
               <td class="amount">₦{{formatCurrency total_amount}}</td>

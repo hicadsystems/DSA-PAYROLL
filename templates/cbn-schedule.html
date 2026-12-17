@@ -43,7 +43,8 @@
       }
       .className {
         flex-shrink: 0;
-        width: 30mm;
+        min-width: 30mm;
+        white-space: nowrap;
         margin-right: 20px;
         align-self: center;
         font-size: 9pt;
@@ -224,7 +225,7 @@
   <body>
     <!-- ================= LETTERHEAD ================= -->
     <div class="header-wrapper">
-      <div class="className">{{className}}</div>
+      <div class="className">{{className}}{{#if locationName}} | <strong>{{locationName}}</strong>{{/if}}</div>
       <div class="header">
         <h1>{{agencyName}}</h1>
         {{#each addressLines}}<h2>{{this}}</h2>{{/each}}
@@ -410,7 +411,7 @@
     <!-- ================= BENEFICIARY LIST ================= -->
     <div class="page-break"></div>
     <div class="header-wrapper">
-      <div class="className">{{className}}</div>
+      <div class="className">{{className}}{{#if locationName}} | <strong>{{locationName}}</strong>{{/if}}</div>
       <div class="header">
         <h1>{{agencyName}}</h1>
         {{#each addressLines}}<h2>{{this}}</h2>{{/each}}
