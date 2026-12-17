@@ -508,4 +508,10 @@ function mount(app) {
   );
 }
 
-module.exports = { mount, getStats, isExportRequest };
+// True for this app's own loopback replay of an export request (accepted
+// before the session was locked), so the lock check lets it finish.
+function isInternalReplay(req) {
+  return req.get(INTERNAL_HEADER) === INTERNAL_SECRET;
+}
+
+module.exports = { mount, getStats, isExportRequest, isInternalReplay };

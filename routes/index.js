@@ -1,5 +1,6 @@
 //Auth
 const unifiedLoginRoutes = require("./auth/unifiedLogin");
+const sessionLockRoutes = require("./auth/sessionLock");
 
 //Dashboard
 const statsRoutes = require("./dashboard/stats");
@@ -171,6 +172,7 @@ const logServiceRoutes = require("./helpers/logRoutes");
 module.exports = (app) => {
   //auth
   app.use("/auth/users", unifiedLoginRoutes);
+  app.use("/api/session", sessionLockRoutes); // lock screen
 
   //dashboard
   app.use("/stats", statsRoutes);
