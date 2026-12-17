@@ -47,11 +47,15 @@ query must change to be history-safe, change only its SQL text.
 
 | Repository | State of `cleanup/historical-reports` |
 |---|---|
-| NAVY-PAYROLL | Wrapper rewrite, middleware, period validator, test suite and npm script done; all 44 tests pass. Month-end tax helper written but not wired in. |
-| DIA-PAYROLL | Branch holds this file only. Nothing ported yet. |
-| DSA-PAYROLL | Branch holds this file only. DSA `main` already has the two DSA fixes (old wrapper) and `config/sql/dsa-monthend-tax-to-history.sql`. |
+| NAVY-PAYROLL | Done: wrapper rewrite, middleware, period validator, month-end tax step, backfill script `config/sql/navy-monthend-tax-to-history.sql`, test suite. 49 tests pass. |
+| DIA-PAYROLL | Done: same port as NAVY (NHF `PR306`), month-end tax step, backfill script `config/sql/dia-monthend-tax-to-history.sql`, test suite. 49 tests pass. |
+| DSA-PAYROLL | Done: same port (NHF `PR306`), test suite including the location filters. 44 tests pass. Month-end unchanged: DSA's `py_py37Monthend` already saves PY02 (`config/sql/dsa-monthend-tax-to-history.sql`). |
 
-## Done (NAVY-PAYROLL)
+All three branches are up to date with their default branch (NAVY `master`
+4906b42, DIA `master` e1eb5bf, DSA `main` 1f70733) as of 17 December 2026.
+Nothing has been run against a live database.
+
+## Done (NAVY-PAYROLL first, then ported)
 
 - `services/helpers/historicalSqlTransform.js` (new). The SQL rewrite, written to
   be the same file in all three apps. It splits the query into tokens (strings,
@@ -143,66 +147,79 @@ query must change to be history-safe, change only its SQL text.
     - a malformed month never reaches SQL.
 - `package.json`: script `test:history`, dev dependency `node-sql-parser` (^5.4.0).
   `package-lock.json` updated.
-- `services/helpers/monthendTaxHistory.js` (new, NOT wired in, NOT tested).
+- `services/helpers/monthendTaxHistory.js` (new).
   `saveTaxToHistory(connection, month, year)` copies `py_mastercum.his_taxmth`
   (and `his_taxtodate`) for the month into `py_payhistory` as PY02 with
   INSERT ... ON DUPLICATE KEY UPDATE, which overwrites and never adds.
+  `saveTaxStep(...)` runs it and turns a failure into a warning.
+- Month-end tax step (NAVY and DIA), in
+  `routes/administration/monthendProcessing.js`: right after
+  `CALL py_py37Monthend(...)`, on the same connection, before the period
+  moves on. If it fails, month-end still completes: the error is logged and
+  the reply carries `warnings: [...]` (empty on success) and
+  `data.taxRowsAffected` (MySQL's affected-row count, not a staff count).
+  `public/sections/monthly-yearly-processing.html` shows each warning as an
+  extra step in the processing window (as text, not HTML).
+  `py_py37Monthend` itself is not changed.
+- Backfill scripts `config/sql/navy-monthend-tax-to-history.sql` and
+  `config/sql/dia-monthend-tax-to-history.sql` (same logic, different header).
+  Run once per class database after `USE <db>`. They:
+  - stop and write nothing if `py_payhistory` has no unique key on exactly
+    `(his_empno, his_year, his_type)`;
+  - stop if BT05 has no valid period;
+  - copy PY02 for months 1 to BT05 `mth` - 1 of the BT05 year from
+    `py_mastercum`, overwriting (safe to run twice);
+  - finish with a check, per month, of the tax in `py_mastercum` next to the
+    PY02 total in `py_payhistory`.
+  They do not touch `py_py37Monthend` or `py_payded`.
+- DIA and DSA ports: `historicalSqlTransform.js`, `historicalReportsmiddleware.js`
+  and `test/history/*` are the same files as NAVY (the harness differs only in
+  the NHF code of one scenario); the wrapper differs only in `NHF_CODE`; the
+  validator change is the same patch. The test harness now also runs payslips
+  with a location and DSA's `getAvailableLocations` / `getLocationName`
+  (skipped where an app lacks them). DSA's location queries rewrite correctly
+  (`py_wkemployees.location` becomes `we.location`).
 
 Checked against the old wrapper: on NAVY's current report queries the old
 regex rewrite also produced parseable SQL. NAVY's real problems were the global
 on/off switch (a past-month report rewrote other users' queries while it ran),
 unclear errors, and the missing tax.
 
+## Checked offline
+
+- `npm run test:history`: NAVY 49 pass, DIA 49 pass, DSA 44 pass (DSA has no
+  month-end tests because its month-end is unchanged).
+- Local MariaDB 10.11, no real data:
+  - every report query the harness records, before and after the rewrite
+    (past month, earlier month kept in `py_mastercum`, December of the previous
+    year, January), was prepared in an empty database. All parse; the only
+    syntax error is the payslip `INSERT ... VALUES ?` bulk insert, which is
+    expanded by mysql2 on the client and is the same before and after (it is
+    a write and is never rewritten). This does not check column names.
+  - the backfill script on cut-down `py_stdrate`, `py_mastercum` and
+    `py_payhistory` tables: correct PY02 per month, a second run changes
+    nothing, a stale PY02 value is overwritten, and with no unique key it
+    stops without writing.
+  - `saveTaxToHistory` through mysql2 on the same tables.
+
 ## Not done
 
-1. Month-end tax, NAVY and DIA:
-   - Call `saveTaxToHistory(connection, currentPeriod.month, currentPeriod.year)` in
-     `routes/administration/monthendProcessing.js`, right after
-     `CALL py_py37Monthend(...)`, on the same connection. Wrap it in try/catch:
-     log the error and add a warning to the JSON reply instead of failing
-     month-end, because the procedure has already committed.
-   - Do not replace `py_py37Monthend` with DSA's body. The NAVY/DIA bodies are not
-     in the repositories, and DIA's readme says theirs also updates `py_payded`
-     (`amttd`, `nomth`, `mak1`), which DSA's does not.
-2. Backfill scripts `config/sql/navy-monthend-tax-to-history.sql` and
-   `config/sql/dia-monthend-tax-to-history.sql` (not written). Model them on PART 2
-   and PART 3 of DSA's script (backfill PY02 for the months of the current payroll
-   year below BT05 `mth` from `py_mastercum`, then a check per month), without
-   PART 1. Points to settle:
-   - Database names: NAVY's master is `hicaddata` (`scripts/migratePasswords.js`,
-     `scripts/sync-make-migration.js`); DIA's code comments also say `hicaddata`.
-     Class databases: read `SELECT db_name FROM hicaddata.py_payrollclass` rather
-     than guessing; the owner must confirm them.
-   - Before writing, check that `py_payhistory` has a unique key on
-     `(his_empno, his_year, his_type)`. NAVY's `docs/payslip-sync/06-performance.md`
-     says it does; unverified for DIA.
-3. Port to DIA-PAYROLL (master). Copy from NAVY:
-   - `historicalSqlTransform.js` (identical);
-   - `historicalReportWrapper.js`, with `NHF_CODE = "PR306"`;
-   - `historicalReportsmiddleware.js` (DIA's is identical to NAVY's old one);
-   - the validator edits (DIA's validator differs from NAVY's only in `PR306`);
-   - `test/history/*`, the npm script and the dev dependency;
-   - then items 1 and 2.
-
-   Then run `npm run test:history`. Scenario filter names may need adjusting where
-   DIA's services differ.
-4. Port to DSA-PAYROLL (main): the same files with `NHF_CODE = "PR306"`. They
-   replace DSA's current wrapper, which already has fixes 1 and 2; the new
-   transform keeps both, including the `loc` column. DSA's month-end already saves
-   PY02 (`config/sql/dsa-monthend-tax-to-history.sql`, which the owner must have
-   run), so no Node month-end step. DSA added location filters to reports
-   (`63ff236`): check that the harness scenarios reach them.
-5. Optional: DIA/DSA `routes/user-dashboard/payslips/payslip.engine.js` could set
+1. Test-server pass on each app with a copy of real data, in particular:
+   - run a past-month control sheet, payslips and payroll register and compare
+     with the printouts of that month (this also checks the column assumptions
+     below, which the offline checks cannot);
+   - run month-end on a test copy and check the PY02 line for the month;
+   - run the backfill script on a test copy first and read its check.
+2. Confirm the class databases (`SELECT classcode, classname, db_name FROM
+   hicaddata.py_payrollclass`) and that `py_payhistory` has the unique key on
+   each; the script checks the key itself and stops if it is missing.
+3. Optional: DIA/DSA `routes/user-dashboard/payslips/payslip.engine.js` could set
    `tx.cumulativeKept = await seamlessWrapper.monthKeptInCumulative(year, month,
    v.period)`, so self-service payslips also take this year's earlier-month tax
-   from `py_mastercum`. That file also holds payslip file-name code (the branding
-   work), so coordinate first. After the backfill it is not needed for correct tax.
-6. Nothing has been run against a real database. Recommended check: MariaDB with
-   cut-down tables (`py_payhistory`, `py_mastercum`, `py_masterpayded`,
-   `hr_employees`, `py_stdrate`, `py_elementtype`, `py_bank`, `py_title`,
-   `ac_costcentre`, `py_tblstates`, `py_pfa`), then PREPARE every rewritten query
-   from the harness. This also catches unknown columns, which the parser cannot.
-7. Open PRs (one per repository, do not merge).
+   from `py_mastercum` before the backfill is run. After the backfill (DIA) or
+   DSA's script it is not needed. That file also holds payslip file-name code
+   (the branding work), so coordinate first.
+4. Open PRs (one per repository, do not merge).
 
 ## Known risks and assumptions
 
@@ -236,15 +253,24 @@ npm install          # installs node-sql-parser (dev dependency)
 npm run test:history # node --test "test/history/*.test.js", no database needed
 ```
 
+## Merging with the other cleanup branches
+
+Checked on 17 December 2026 by test merges with the current
+`cleanup/lock-screen-unsaved-warning` and `cleanup/company-profile-filenames`
+in all three repositories:
+
+- `HANDOVER.md` conflicts every time, because each cleanup branch adds its own
+  at the root. Keep the notes you still need elsewhere (or under
+  `docs/`) and resolve by deleting or rewriting `HANDOVER.md`.
+- Nothing else conflicts. `routes/administration/monthendProcessing.js` is also
+  changed on `cleanup/company-profile-filenames` (an import and a call after the
+  commit); the two changes merge cleanly and both remain.
+
 ## Next steps for a developer, in order
 
-1. NAVY: wire `saveTaxToHistory` into month-end (Not done, item 1); add a test with
-   the fake pool's `getConnection`; write
-   `config/sql/navy-monthend-tax-to-history.sql` (item 2); run
-   `npm run test:history`.
-2. DIA: port (item 3), wire month-end, write the DIA backfill script, run the tests.
-3. DSA: port (item 4), run the tests.
-4. MariaDB check (item 6) in each repository.
-5. Merge the latest default branch into each branch, push, and open one PR per
-   repository with what changed, what was tested, and the SQL script the owner
-   must run (after a backup). Do not merge.
+1. Merge the latest default branch into each branch if it has moved, and run
+   `npm install` and `npm run test:history`.
+2. Test-server pass (Not done, items 1 and 2), backfill script after a backup.
+3. Open one PR per repository with what changed, what was tested, and the SQL
+   script the owner must run (after a backup). Do not merge: merging NAVY/DIA
+   `master` deploys to the live server.
