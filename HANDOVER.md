@@ -170,15 +170,13 @@ Browser side, all three apps:
 
 ## What is NOT done
 
-1. **No real browser was used in the second pass.** A browser could not be
-   installed on the machine used, so the dashboard was driven in jsdom (see
-   "How it was checked"). Layout, focus and real cross-tab storage events were
-   not seen. NAVY was checked in Chromium in the first pass.
-2. **The idle timer was not re-run** in the second pass. Its code is unchanged
-   since the first pass, where it fired at the set time in NAVY.
-3. **Nothing has been run against a real database or the real `server.js`.**
-   The tests used a local, empty test database.
-4. **The in-memory versus Redis question is still open** (see Known risks).
+1. **No test against the production data or the live database.** The
+   pre-merge test (below) ran each app's real `server.js` against a local
+   MariaDB holding only the tables sign in, users and menus need, with test
+   users. Hashes other than argon2 (md5, PBKDF2) were not tried in unlock.
+2. **Class-switched logins** (NAVY tokens not stored in `users.token`) were not
+   exercised; only normal class logins.
+3. **The in-memory versus Redis question is still open** (see Known risks).
 
 ## Known risks
 
@@ -277,18 +275,76 @@ for other routes. Chromium was driven by Playwright.
     keeps the form; refresh gives the browser prompt; Reset clears the warning.
 - `node --check` on every changed JS file in all three repositories.
 
+## Pre-merge test (third pass)
+
+Each app's real `server.js` was started (npm ci, MariaDB 10.11 with a minimal
+schema: `hr_employees`, `users`, `py_payrollclass`, `roles`, `menu_items`,
+`role_menu_permissions`, `ef_user_roles`, `ef_personalinfos`, `geozone`,
+`py_stdrate`; users: an admin, a password user, and in DIA/DSA an
+account-number-only user). Chromium (Playwright) then used the real pages:
+personal sign in (`personnel-user-login.html`), `user-dashboard.html`, the
+payroll class modal, `dashboard.html`; in DIA/DSA also the direct admin sign in
+(`personnel-login.html`).
+
+Results: NAVY 52 checks, DIA 56, DSA 56, all passing, plus an idle/export run
+in each app. Covered:
+
+- manual lock (header and sidebar) and idle lock (6 s setting); a second tab
+  locks and unlocks with the first; the page is hidden while locked;
+- the server answers 423 while locked, a status read still passes, a request
+  started before the lock (held on a MariaDB table lock) finishes, new requests
+  wait and are sent after unlock;
+- an async export (202 job, 1 s inline window) started before an idle lock:
+  the export's replay finishes, `/async-jobs` polling and the result download
+  go through while locked;
+- wrong password message; 5 wrong tries then "Too many wrong passwords" and the
+  right password refused while throttled; unlock with the password; in DIA/DSA
+  unlock with the bank account number (typed with a space) and the label
+  "Password or account number";
+- a half-filled create-user form and the open section are kept after unlock;
+- an expired token (stored and in the browser, page reloaded): the screen locks
+  with the expired reason, the password renews the token (8 h), NAVY stores it
+  in `users.token`, the held request completes;
+- Sign Out from the lock screen with a changed form: no prompts; lands on
+  `user-dashboard.html` after personal sign in, `personnel-login.html` after
+  the direct admin sign in; the other tab follows;
+- unsaved warning: real sidebar link (hover, click), browser back, logout,
+  refresh; Stay keeps the form; Reset, Cancel and a successful save clear it;
+  create-user, state-codes (no `<form>`, Save in a panel) and settings (Edit /
+  Save / Cancel beside the form) warn; the state-codes search box and the
+  report filter forms of analysis-of-earnings, payroll-register, pay-slips,
+  salary-summary, payments-by-bank and control-sheet (every visible field and
+  custom dropdown changed) do not;
+- create user: only "Processing..." then "User Created!", the row is in the
+  database, no warning after the save, moves on to Control Users; a duplicate
+  shows the server's reason.
+
+Fixed in this pass:
+
+- `unsaved-changes.js`: Cancel / Close on an edit form or dialog now drops its
+  changes (settings warned after Cancel); buttons placed beside a form (Edit /
+  Save / Cancel under it) now belong to it, so Save there clears the warning.
+- `session-lock.js`: an answer to a request sent before the unlock (423, or 401
+  "Token has expired" for a token already renewed) no longer locks the screen
+  again; it is sent again with the current token. A token renewed in another
+  tab is also swapped into requests that still carry the old one.
+
+Seen, not changed (exists on master too): `sections/state-codes.html`
+`renderStateTable()` calls itself again whenever the geozone list is empty or
+fails to load, so an empty `geozone` table or a server error makes the page
+request `/reference/geozone` in a tight loop.
+
 ## Next steps
 
-1. Run the three apps in a real browser against a staging copy of the
-   database and repeat the dashboard checks above, including two real tabs.
-2. On staging, check:
+1. On a staging copy of the real database, repeat a short version of the
+   checks above (sign in, lock, unlock, two tabs, one export) and check:
    - unlock with real argon2/md5/PBKDF2 hashes;
    - in NAVY, the `users.token` check and renewal for normal and class-switched
      logins;
    - an async export and a payroll calculation started before locking.
-3. Decide the open question: in-memory versus Redis lock state.
-4. DIA and DSA keep the payroll password in `users` as plain text, as before
+2. Decide the open question: in-memory versus Redis lock state.
+3. DIA and DSA keep the payroll password in `users` as plain text, as before
    this branch. Not changed here; worth a separate task.
-5. Open one pull request per repository against its default branch (NAVY and
+4. Open one pull request per repository against its default branch (NAVY and
    DIA: `master`; DSA: `main`). Merging `master` deploys NAVY and DIA to the live
    server.

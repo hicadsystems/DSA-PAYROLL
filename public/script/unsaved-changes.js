@@ -30,6 +30,7 @@
   var FILTER_WORDS = /search|filter|query|keyword|lookup|per[-_ ]?page|page[-_ ]?size|sort|report|print|export|listing/i;
   var SAVE_WORDS = /\b(save|update|create|add|submit|apply|register|upload|import|post|confirm|set ?up|change|edit)\b/i;
   var REPORT_WORDS = /\b(generate|print|export|preview|view|download|report|search|filter|show|find|load|run|calculate|process|lookup)\b/i;
+  var DISCARD_WORDS = /\b(cancel|close|discard)\b|cancel-?btn|close-?btn/i;
   var CANCEL_WORDS = /\b(cancel|close|reset|clear|back|delete|remove)\b/i;
   var SAVE_WINDOW_MS = 2 * 60 * 1000;
   var USER_EVENT_MS = 1500;
@@ -132,14 +133,29 @@
     // pressing save: the next successful write request saves this scope
     var b = e.target && e.target.closest && e.target.closest("button, input[type=submit], [role=button]");
     if (!b || e.type !== "click") return;
-    var scope = b.form || b.closest("form") || null;
-    if (!scope) {
-      dirty.forEach(function (s) { if (s.contains(b)) scope = s; });
+    var scopes = scopesFor(b);
+    if (scopes.length && (b.type === "submit" || isSaveButton(b))) pending = { scopes: scopes, at: Date.now() };
+    // Cancel / Close / Discard on an edit form or dialog throws the edits away
+    if (DISCARD_WORDS.test(buttonText(b) + " " + (b.id || ""))) {
+      scopes.forEach(function (s) { dirty.delete(s); });
     }
-    if (scope && (b.type === "submit" || isSaveButton(b))) pending = { scope: scope, at: Date.now() };
+  }
+  // The form a button belongs to; or, for buttons placed beside a form (Edit /
+  // Save / Cancel under it), the changed forms in the nearest part of the
+  // page that holds both.
+  function scopesFor(b) {
+    var form = b.form || b.closest("form");
+    if (form) return [form];
+    var main = b.closest("main");
+    for (var node = b.parentElement; node && main && node !== main.parentElement; node = node.parentElement) {
+      var found = [];
+      dirty.forEach(function (s) { if (node.contains(s)) found.push(s); });
+      if (found.length) return found;
+    }
+    return [];
   }
   function onSubmit(e) {
-    pending = { scope: e.target, at: Date.now() };
+    pending = { scopes: [e.target], at: Date.now() };
   }
   function onReset(e) {
     dirty.delete(e.target);
@@ -176,7 +192,7 @@
       var claim = pending;
       p.then(function (res) {
         if (res && res.ok && Date.now() - claim.at < SAVE_WINDOW_MS) {
-          dirty.delete(claim.scope);
+          claim.scopes.forEach(function (sc) { dirty.delete(sc); });
           if (pending === claim) pending = null;
         }
       }, function () {});

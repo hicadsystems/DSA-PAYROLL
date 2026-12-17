@@ -49,6 +49,7 @@
   var busy = false;
   var lastFocus = null;
   var hiddenNodes = [];
+  var unlockCount = 0;
 
   // ── storage helpers ───────────────────────────────────────────────────────
   function sget(k) {
@@ -159,22 +160,27 @@
 
     function send(attempt, req) {
       var start = locked && !through ? whenUnlocked() : Promise.resolve();
+      var sentAt; // unlock count and token when the request left
       return start.then(function () {
+        sentAt = { unlocks: unlockCount, token: token() };
         var args = withFreshToken(req, init);
         return innerFetch(args[0], args[1]);
       }).then(function (res) {
         if (through || attempt >= 3) return res;
+        // An answer to a request sent before an unlock (or before the token
+        // was renewed) is out of date: send it again, without locking again.
+        var outdated = unlockCount !== sentAt.unlocks || token() !== sentAt.token;
         if (res.status === 423) {
           return bodyOf(res).then(function (b) {
             if (b.code !== "SESSION_LOCKED") return res;
-            lock(b.reason || "idle", { server: false });
+            if (!outdated) lock(b.reason || "idle", { server: false });
             return send(attempt + 1, spare ? spare.clone() : req);
           });
         }
         if (res.status === 401) {
           return bodyOf(res).then(function (b) {
             if (!/expired/i.test(b.message || "")) return res;
-            lock("expired", { server: false });
+            if (!outdated) lock("expired", { server: false });
             return send(attempt + 1, spare ? spare.clone() : req);
           });
         }
@@ -386,6 +392,7 @@
   function unlocked(opts) {
     if (!locked) return;
     locked = false;
+    unlockCount++;
     lastActive = Date.now();
     hide();
     if (!opts || opts.announce !== false) {
@@ -460,6 +467,11 @@
   }
 
   function onStorage(e) {
+    // another tab renewed the token on unlock: requests still made with the
+    // old one (kept by a section) get the new one here too
+    if (e.key === "token" && e.oldValue && e.newValue && e.oldValue !== e.newValue) {
+      staleTokens[e.oldValue] = true;
+    }
     if (e.key === null) {
       // another tab signed out (localStorage cleared)
       if (locked && !token()) window.location.href = signInPage();
