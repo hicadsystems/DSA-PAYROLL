@@ -1,6 +1,11 @@
 // Agency details for the CBN format of the Payments by Bank report
-// (controllers/Reports/cbnSchedule.js). Edit here when an account or
-// address changes; no code change is needed.
+// (controllers/Reports/cbnSchedule.js). Edit here when an account changes;
+// no code change is needed.
+// The agency name and address are the app's existing company details
+// (controllers/helpers/excel.js, used by the other exports), not a copy.
+const { GenericExcelExporter } = require("../controllers/helpers/excel");
+const company = new GenericExcelExporter().config.company;
+
 module.exports = {
   // Colour for headings and table headers in the PDF (the app's theme)
   theme: "#1e40af",
@@ -11,8 +16,8 @@ module.exports = {
   accountLabel: "Operations Account",
   // Upload sheet styled like the DSA sample, plus the cover letter as a second sheet
   excel: { fontSize: 18, borders: true, amountFormat: "0.00", letterSheet: true },
-  agencyName: "DEFENCE SPACE ADMINISTRATION",
-  addressLines: ["OBASANJO SPACE CENTRE, ABUJA"],
+  agencyName: company.name,
+  addressLines: [company.address],
   // The agency's account at CBN, printed on the schedule and used on the DR line.
   // Left blank, the PDF prints a line to write it on.
   cbnAccountNumber: "0020459861077",
