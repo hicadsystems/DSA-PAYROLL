@@ -22,8 +22,15 @@ class ReportService {
   // REPORT 2: PAYMENTS BY BANK (BRANCH)
   // ========================================================================
   async getPaymentsByBank(filters = {}) {
-    const { year, month, bankName, summaryOnly, allClasses, specificClass } =
-      filters;
+    const {
+      year,
+      month,
+      bankName,
+      location,
+      summaryOnly,
+      allClasses,
+      specificClass,
+    } = filters;
 
     // Determine which databases to query
     let databasesToQuery = [];
@@ -103,6 +110,7 @@ class ReportService {
               ${year ? "AND sr.ord = ?" : ""}
               ${month ? "AND sr.mth = ?" : ""}
               ${bankName ? "AND we.Bankcode = ?" : ""}
+              ${location ? "AND we.Location = ?" : ""}
             GROUP BY sr.ord, sr.mth, we.Bankcode, we.bankbranch, bnk.branchname
             ORDER BY we.Bankcode, we.bankbranch
           `;
@@ -111,6 +119,7 @@ class ReportService {
           if (year) params.push(year);
           if (month) params.push(month);
           if (bankName) params.push(bankName);
+          if (location) params.push(location);
 
           const [rows] = await pool.query(query, params);
 
@@ -145,6 +154,7 @@ class ReportService {
               ${year ? "AND sr.ord = ?" : ""}
               ${month ? "AND sr.mth = ?" : ""}
               ${bankName ? "AND we.Bankcode = ?" : ""}
+              ${location ? "AND we.Location = ?" : ""}
             ORDER BY we.Bankcode, we.bankbranch, tt.rank_order DESC, we.empl_id
           `;
 
@@ -152,6 +162,7 @@ class ReportService {
           if (year) params.push(year);
           if (month) params.push(month);
           if (bankName) params.push(bankName);
+          if (location) params.push(location);
 
           const [rows] = await pool.query(query, params);
 
@@ -213,13 +224,14 @@ class ReportService {
   // REPORT 3: ANALYSIS OF EARNINGS/DEDUCTIONS
   // ========================================================================
   async getEarningsDeductionsAnalysis(filters = {}) {
-    const { year, month, paymentType, summaryOnly } = filters;
+    const { year, month, paymentType, location, summaryOnly } = filters;
     const isSummary =
       summaryOnly === true || summaryOnly === "1" || summaryOnly === "true";
     const period = await this._getPeriod(year, month);
 
     const params = [];
     if (paymentType) params.push(paymentType);
+    if (location) params.push(location);
 
     let query;
 
@@ -249,9 +261,11 @@ class ReportService {
           COUNT(DISTINCT mp.his_empno)   AS employee_count,
           ROUND(SUM(mp.amtthismth), 2)   AS total_amount
         FROM py_masterpayded mp
+        LEFT JOIN py_wkemployees we ON we.empl_id = mp.his_empno
         LEFT JOIN py_elementtype et ON et.PaymentType = mp.his_type
         WHERE mp.amtthismth != 0
           ${paymentType ? "AND mp.his_type = ?" : ""}
+          ${location ? "AND we.Location = ?" : ""}
         GROUP BY mp.his_type, et.elmDesc
         ORDER BY category, mp.his_type`;
     } else {
@@ -273,6 +287,7 @@ class ReportService {
         LEFT JOIN py_title tt       ON tt.Titlecode   = we.Title
         WHERE mp.amtthismth != 0
           ${paymentType ? "AND mp.his_type = ?" : ""}
+          ${location ? "AND we.Location = ?" : ""}
         GROUP BY mp.his_type, et.elmDesc, mp.his_empno,
                  we.Surname, we.OtherName, we.Title, tt.Description
         ORDER BY category, mp.his_type, tt.rank_order DESC, mp.his_empno`;
@@ -286,7 +301,7 @@ class ReportService {
   // REPORT 4: LOAN ANALYSIS
   // ========================================================================
   async getLoanAnalysis(filters = {}) {
-    const { year, month } = filters;
+    const { year, month, location } = filters;
 
     const query = `
       SELECT 
@@ -312,12 +327,14 @@ class ReportService {
         AND (mp.amtthismth > 0)
         ${year ? `AND sr.ord = ?` : ""}
         ${month ? `AND sr.mth = ?` : ""}
+        ${location ? `AND we.Location = ?` : ""}
       ORDER BY mp.his_type, et.elmDesc, tt.rank_order DESC, mp.his_empno
     `;
 
     const params = [];
     if (year) params.push(year);
     if (month) params.push(month);
+    if (location) params.push(location);
 
     const [rows] = await pool.query(query, params);
 
@@ -441,6 +458,32 @@ class ReportService {
     `;
     const [rows] = await pool.query(query);
     return rows;
+  }
+
+  async getAvailableLocations() {
+    const query = `
+      SELECT DISTINCT
+        we.Location AS location_code,
+        COALESCE(cc.unitdesc, we.Location) AS location_name
+      FROM py_wkemployees we
+      LEFT JOIN ac_costcentre cc ON cc.unitcode = we.Location
+      WHERE we.Location IS NOT NULL AND we.Location != ''
+      ORDER BY we.Location
+    `;
+    const [rows] = await pool.query(query);
+    return rows;
+  }
+
+  async getLocationName(locationCode) {
+    if (!locationCode) return "";
+    const [rows] = await pool.query(
+      `SELECT COALESCE(unitdesc, ?) AS location_name
+       FROM ac_costcentre
+       WHERE unitcode = ?
+       LIMIT 1`,
+      [locationCode, locationCode],
+    );
+    return rows[0]?.location_name || locationCode;
   }
 
   async getDbToClassMap() {

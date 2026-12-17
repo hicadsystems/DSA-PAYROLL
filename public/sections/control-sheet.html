@@ -84,6 +84,13 @@
       </select>
     </div>
     <div>
+      <label for="controlLocation" class="block text-sm font-medium mb-1">Location</label>
+      <select id="controlLocation"
+        class="w-full bg-transparent border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+        <option value="">All Locations</option>
+      </select>
+    </div>
+    <div>
       <label class="block font-medium mb-2">Output Format</label>
       <div class="flex space-x-4">
         <label class="flex text-sm items-center space-x-2">
@@ -177,6 +184,7 @@
 
   const controlYear = document.getElementById('controlYear');
   const controlMonth = document.getElementById('controlMonth');
+  const controlLocation = document.getElementById('controlLocation');
   const controlGenerateBtn = document.getElementById('controlGenerateBtn');
   const controlClearBtn = document.getElementById('controlClearBtn');
 
@@ -216,6 +224,13 @@
           const period = result.data.currentPeriod;
           controlYear.value = period.year;
           controlMonth.value = getMonthName(period.month);
+          controlLocation.innerHTML = '<option value="">All Locations</option>';
+          (result.data.locations || []).forEach(location => {
+            const option = document.createElement('option');
+            option.value = location.location_code;
+            option.textContent = location.location_name || location.location_code;
+            controlLocation.appendChild(option);
+          });
         }
       }
     } catch (error) { console.error('Error loading current period:', error); }
@@ -246,6 +261,9 @@
     try {
       const token = localStorage.getItem('token');
       const params = new URLSearchParams({ format, year: controlYear.value, month: monthNum });
+      if (controlLocation.value) {
+        params.append('location', controlLocation.value);
+      }
 
       const response = await auth.fetchWithAuth(`${API_BASE}/generate?${params.toString()}`, {
         method: 'GET', headers: { 'Authorization': `Bearer ${token}` }

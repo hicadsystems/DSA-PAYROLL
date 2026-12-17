@@ -59,6 +59,14 @@
   <h2 class="text-lg font-bold text-blue-600 mb-4 text-center border-b pb-2">Print Loan Analysis Report</h2>
 
   <form id="loanForm" class="space-y-4">
+    <div>
+      <label for="loanLocation" class="block text-sm font-medium mb-1">Location</label>
+      <select id="loanLocation" name="location"
+        class="w-full bg-transparent border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+        <option value="">All Locations</option>
+      </select>
+    </div>
+
     <!-- Processing Month -->
     <div>
       <label for="loanMonth" class="block text-sm font-medium mb-1">Processing Month</label>
@@ -193,6 +201,7 @@
   const loanClearBtn = document.getElementById("loanClearBtn");
   const loanMonth = document.getElementById("loanMonth");
   const loanYear = document.getElementById("loanYear");
+  const loanLocation = document.getElementById("loanLocation");
   const loanLoadingIndicator = document.getElementById("loanLoadingIndicator");
 
   const loanConfirmModal = document.getElementById("loanConfirmModal");
@@ -220,6 +229,12 @@
           const period = result.data.currentPeriod;
           loanYear.value = period.year;
           loanMonth.value = period.month;
+          (result.data.locations || []).forEach(location => {
+            const option = document.createElement("option");
+            option.value = location.location_code;
+            option.textContent = location.location_name || location.location_code;
+            loanLocation.appendChild(option);
+          });
         }
       }
     } catch (error) {
@@ -256,6 +271,9 @@
       const token = localStorage.getItem('token');
 
       const params = new URLSearchParams({ format, month, year });
+      if (loanLocation.value) {
+        params.append("location", loanLocation.value);
+      }
 
       const response = await auth.fetchWithAuth(`${API_BASE}/generate?${params.toString()}`, {
         method: 'GET',

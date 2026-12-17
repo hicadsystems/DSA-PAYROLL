@@ -173,7 +173,8 @@ class GenericExcelExporter {
       // Class/Database information
       worksheet.mergeCells(row, 1, row, columnCount);
       const classCell = worksheet.getCell(row, 1);
-      classCell.value = `Class: ${className}`;
+      classCell.value =
+        typeof className === "string" ? `Class: ${className}` : className;
       classCell.font = { size: 10, italic: true };
       classCell.alignment = { horizontal: "center", vertical: "middle" };
       row++;

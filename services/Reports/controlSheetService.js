@@ -5,7 +5,7 @@ class ControlSheetService {
   // PAYROLL CONTROL SHEET REPORT
   // ========================================================================
   async getControlSheet(filters = {}) {
-    const { year, month, payrollClass } = filters;
+    const { year, month, payrollClass, location } = filters;
 
     const query = `
       SELECT 
@@ -53,6 +53,7 @@ class ControlSheetService {
         ${year ? "AND ts.cyear = ?" : ""}
         ${month ? "AND ts.pmonth = ?" : ""}
         ${payrollClass ? "AND ts.loc = ?" : ""}
+        ${location ? "AND ts.loc = ?" : ""}
       GROUP BY ts.cyear, ts.pmonth, ts.type1, ts.desc1, et.elmDesc, ts.ledger1, dr_cr_indicator, sort_order
       ORDER BY sort_order, ts.type1
     `;
@@ -61,6 +62,7 @@ class ControlSheetService {
     if (year) params.push(year);
     if (month) params.push(month);
     if (payrollClass) params.push(payrollClass);
+    if (location) params.push(location);
 
     const [rows] = await pool.query(query, params);
 
@@ -97,6 +99,7 @@ class ControlSheetService {
     const [rows] = await pool.query(query);
     return rows[0];
   }
+
 }
 
 module.exports = new ControlSheetService();

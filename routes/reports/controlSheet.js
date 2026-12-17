@@ -14,7 +14,7 @@ router.post('/export/pdf', verifyToken, historicalReportMiddleware, controlSheet
 // CONTROL SHEET - EXCEL EXPORT (Receives data in body, returns Excel file)
 router.post('/export/excel', verifyToken, historicalReportMiddleware, controlSheetController.generateControlSheetExcel.bind(controlSheetController));
 
-// FILTER OPTIONS - GET AVAILABLE STATES
+// FILTER OPTIONS - GET AVAILABLE LOCATIONS
 router.get('/filter-options', verifyToken, controlSheetController.getControlSheetFilterOptions.bind(controlSheetController));
 
 module.exports = router;

@@ -208,7 +208,7 @@
   <body>
     {{#unless isMultiClass}}
     <div class="header-wrapper">
-      <div class="className">{{className}}</div>
+      <div class="className">{{className}}{{#if locationName}} | <strong>{{locationName}}</strong>{{/if}}</div>
       <div class="header">
         <h1>DEFENCE SPACE ADMINISTRATION</h1>
         <h2>OBASANJO SPACE CENTRE, ABUJA</h2>
@@ -243,7 +243,7 @@
     {{#if isMultiClass}} {{#each classes}}
     <div class="class-section">
       <div class="header-wrapper">
-        <div class="className">{{this.payrollClass}}</div>
+        <div class="className">{{this.payrollClass}}{{#if ../locationName}} | <strong>{{../locationName}}</strong>{{/if}}</div>
         <div class="header">
           <h1>DEFENCE SPACE ADMINISTRATION</h1>
           <h2>OBASANJO SPACE CENTRE, ABUJA</h2>

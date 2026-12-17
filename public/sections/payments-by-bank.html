@@ -83,6 +83,14 @@
       </select>
     </div>
 
+    <div>
+      <label for="locationFilter" class="block text-sm font-medium mb-1">Location</label>
+      <select id="locationFilter" name="location"
+        class="w-full bg-transparent border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+        <option value="">All Locations</option>
+      </select>
+    </div>
+
     <!-- Month + Year -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
       <div class="col-span-1">
@@ -232,6 +240,7 @@
   const allBanksRadio = document.getElementById("allBanks");
   const specificBankRadio = document.getElementById("specificBank");
   const bankNameSelect = document.getElementById("bankName");
+  const locationFilter = document.getElementById("locationFilter");
   const bankSelectContainer = document.getElementById("bankSelectContainer");
   const processingMonth = document.getElementById("processingMonth");
   const processingYear = document.getElementById("processingYear");
@@ -271,6 +280,14 @@
             option.value = bank.Bankcode;
             option.textContent = bank.Bankcode + ' - ' + (bank.branchname || bank.bankbranch);
             bankNameSelect.appendChild(option);
+          });
+        }
+        if (result.success && result.data.locations) {
+          result.data.locations.forEach(location => {
+            const option = document.createElement('option');
+            option.value = location.location_code;
+            option.textContent = location.location_name || location.location_code;
+            locationFilter.appendChild(option);
           });
         }
       }
@@ -376,6 +393,9 @@
 
       if (specificBankRadio.checked && bankNameSelect.value) {
         params.append('bankName', bankNameSelect.value);
+      }
+      if (locationFilter.value) {
+        params.append('location', locationFilter.value);
       }
       if (allClassesCheck.checked) {
         params.append('allClasses', 'true');

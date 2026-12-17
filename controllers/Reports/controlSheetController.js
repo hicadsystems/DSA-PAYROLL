@@ -1,5 +1,6 @@
 const BaseReportController = require("../Reports/reportsFallbackController");
 const controlSheetService = require("../../services/Reports/controlSheetService");
+const reportService = require("../../services/Reports/reportServices");
 const companySettings = require("../helpers/companySettings");
 const { GenericExcelExporter } = require("../helpers/excel");
 const pool = require("../../config/db");
@@ -25,6 +26,9 @@ class ControlSheetController extends BaseReportController {
         ...otherFilters,
         payrollClass: payroll_class,
       };
+      filters.locationName = filters.location
+        ? await reportService.getLocationName(filters.location)
+        : "";
 
       console.log("Control Sheet Filters:", filters); // DEBUG
 
@@ -33,10 +37,11 @@ class ControlSheetController extends BaseReportController {
       console.log("Control Sheet Data rows:", result.details.length); // DEBUG
       console.log("Control Sheet Totals:", result.totals); // DEBUG
 
+      const reportResult = { ...result, locationName: filters.locationName };
       if (format === "excel") {
-        return this.generateControlSheetExcel(result, req, res);
+        return this.generateControlSheetExcel(reportResult, req, res);
       } else if (format === "pdf") {
-        return this.generateControlSheetPDF(result, req, res);
+        return this.generateControlSheetPDF(reportResult, req, res);
       }
 
       res.json({
@@ -62,6 +67,20 @@ class ControlSheetController extends BaseReportController {
       const exporter = new GenericExcelExporter();
       const data = result.details;
       const className = await this.getDatabaseNameFromRequest(req);
+      const classLabel = result.locationName
+        ? {
+            richText: [
+              {
+                text: `Class: ${className} | Location: `,
+                font: { size: 10, italic: true },
+              },
+              {
+                text: result.locationName,
+                font: { size: 10, bold: true, italic: true },
+              },
+            ],
+          }
+        : className;
 
       const columns = [
         { header: "S/N", key: "sn", width: 8, align: "center" },
@@ -108,7 +127,7 @@ class ControlSheetController extends BaseReportController {
         title: "DSA - PAYROLL CONTROL SHEET",
         subtitle: subtitle,
         columns: columns,
-        className: className,
+        className: classLabel,
         data: dataWithSN,
         totals: {
           label: "GRAND TOTALS:",
@@ -180,6 +199,7 @@ class ControlSheetController extends BaseReportController {
           period:
             data.length > 0 ? `${data[0].month_name}, ${data[0].year}` : "N/A",
           className: await this.getDatabaseNameFromRequest(req),
+          locationName: result.locationName,
           ...image,
           recordcount: data.length > 0 ? data[0].recordcount : 0,
         },
@@ -213,12 +233,16 @@ class ControlSheetController extends BaseReportController {
   // ==========================================================================
   async getControlSheetFilterOptions(req, res) {
     try {
-      const currentPeriod = await controlSheetService.getCurrentPeriod();
+      const [currentPeriod, locations] = await Promise.all([
+        controlSheetService.getCurrentPeriod(),
+        reportService.getAvailableLocations(),
+      ]);
 
       res.json({
         success: true,
         data: {
           currentPeriod,
+          locations,
         },
       });
     } catch (error) {

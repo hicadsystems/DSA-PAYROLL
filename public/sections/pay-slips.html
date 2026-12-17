@@ -114,6 +114,18 @@
       ></select>
     </div>
 
+    <div>
+      <label for="locationFilter" class="block text-sm font-medium mb-1"
+        >Location</label
+      >
+      <select
+        id="locationFilter"
+        class="w-full bg-transparent border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+      >
+        <option value="">All Locations</option>
+      </select>
+    </div>
+
     <!-- Output Format -->
     <div>
       <label class="block font-medium mb-2">Output Format</label>
@@ -297,6 +309,7 @@
   const clearBtn = document.getElementById("clearBtn");
   const loadingIndicator = document.getElementById("loadingIndicator");
   const payrollClass = document.getElementById("payrollClass");
+  const locationFilter = document.getElementById("locationFilter");
 
   const confirmModal = document.getElementById("confirmModal");
   const cancelBtn = document.getElementById("cancelBtn");
@@ -310,8 +323,8 @@
   const errorOkBtn = document.getElementById("errorOkBtn");
   const errorMessage = document.getElementById("errorMessage");
 
-  // ── Load payroll classes ──────────────────────────────────────────
-  async function loadPayrollClasses() {
+  // ── Load locations ────────────────────────────────────────────────
+  async function loadLocations() {
     try {
       const token = localStorage.getItem("token");
       const response = await auth.fetchWithAuth(`/payslips/filter-options`, {
@@ -320,12 +333,12 @@
       if (response.ok) {
         const result = await response.json();
         if (result.success && result.data.locations) {
-          payrollClass.innerHTML = '<option value="">All Locations</option>';
-          result.data.locations.forEach((cls) => {
+          result.data.locations.forEach((location) => {
             const option = document.createElement("option");
-            option.value = cls.classcode;
-            option.textContent = cls.classname || cls.classcode;
-            payrollClass.appendChild(option);
+            option.value = location.location_code;
+            option.textContent =
+              location.location_name || location.location_code;
+            locationFilter.appendChild(option);
           });
         }
       }
@@ -454,6 +467,9 @@
       }
 
       params.append("branch", payrollClassVal);
+      if (locationFilter.value) {
+        params.append("location", locationFilter.value);
+      }
       params.append("wxdate", new Date().toISOString().split("T")[0]);
 
       const dataResponse = await auth.fetchWithAuth(
@@ -1078,6 +1094,6 @@
 
   toggleInputs();
   updateFormatOptions();
-  loadPayrollClasses();
+  loadLocations();
   fetchDatabaseName();
 </script>
