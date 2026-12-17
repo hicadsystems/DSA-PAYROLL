@@ -57,15 +57,24 @@ function plaintextEquals(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-/** The user's own password, as POST /auth/users/pre-login checks it. */
+function normAcct(v) {
+  return String(v ?? "").replace(/[\s-]/g, "").trim();
+}
+
+/** The user's password or bank account number, as POST /auth/users/pre-login checks them. */
 async function passwordMatches(userId, password) {
   pool.useDatabase(OFFICERS_DB());
   const [emp] = await pool.query(
-    "SELECT password, exittype FROM hr_employees WHERE Empl_ID = ? LIMIT 1",
+    "SELECT password, exittype, BankACNumber FROM hr_employees WHERE Empl_ID = ? LIMIT 1",
     [userId],
   );
   const row = emp[0];
   if (row && row.exittype && String(row.exittype).trim() !== "") return false;
+
+  // The bank account number unlocks too, exactly as it signs in
+  // (POST /auth/users/pre-login: spaces and dashes ignored, at least 6 digits).
+  const storedAcct = normAcct(row && row.BankACNumber);
+  if (storedAcct.length >= 6 && plaintextEquals(normAcct(password), storedAcct)) return true;
 
   if (row && row.password) {
     const format = detectFormat(row.password);
@@ -100,6 +109,7 @@ router.get("/status", (req, res) => {
     locked: !!entry || t.expired,
     reason: entry ? entry.reason : t.expired ? "expired" : null,
     idleMinutes: sessionLock.IDLE_MINUTES,
+    credentialLabel: "Password or account number",
   });
 });
 
@@ -125,19 +135,19 @@ router.post("/unlock", async (req, res) => {
     res.set("Retry-After", String(Math.ceil(wait / 1000)));
     return res.status(429).json({
       code: "TOO_MANY_ATTEMPTS",
-      message: `Too many wrong passwords. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}, or sign out.`,
+      message: `Too many wrong attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}, or sign out.`,
     });
   }
 
   const password = String((req.body && req.body.password) || "");
   if (!password) {
-    return res.status(422).json({ code: "PASSWORD_REQUIRED", message: "Enter your password" });
+    return res.status(422).json({ code: "PASSWORD_REQUIRED", message: "Enter your password or account number" });
   }
 
   try {
     if (!(await passwordMatches(userId, password))) {
       sessionLock.recordFail(userId);
-      return res.status(422).json({ code: "WRONG_PASSWORD", message: "Wrong password" });
+      return res.status(422).json({ code: "WRONG_PASSWORD", message: "Wrong password or account number" });
     }
 
     sessionLock.clearFails(userId);

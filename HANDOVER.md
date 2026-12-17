@@ -69,8 +69,9 @@ Server side, all three apps:
     token with the same payload.
   - Password check in NAVY: `hr_employees.password` (hashed formats only), and
     the token must still equal `users.token` for normal class logins.
-  - Password check in DIA/DSA: `hr_employees.password` (any stored format,
-    including plaintext), or the plaintext payroll password in `users`. DIA/DSA
+  - Password check in DIA/DSA: the bank account number (as at sign in),
+    `hr_employees.password` (any stored format, including plaintext), or the
+    plaintext payroll password in `users`. DIA/DSA
     do not store or check tokens in the database.
 - NAVY only: `routes/administration/users.js`. POST `/api/users/logout` uses
   `verifyToken.allowLocked` and clears the lock.
@@ -154,9 +155,15 @@ Browser side, all three apps:
   server-side lock; the browser stays locked and still asks for the password.
   If the app ever runs as several processes, the state must move to Redis or
   the database.
-- DIA/DSA users who sign in with their bank account number and have no
-  password cannot unlock. They can only Sign Out. Decide whether to accept the
-  account number for unlocking too.
+- DIA/DSA unlock accepts the same credential as their sign in: the
+  password or the bank account number (spaces and dashes ignored, at least
+  6 digits), so users who sign in with their account number can unlock.
+  The lock screen label reads "Password or account number" there
+  (sent by GET /api/session/status as credentialLabel); Navy keeps "Password".
+- Sign Out on the lock screen runs the dashboard's normal Logout: a user who
+  came in through the personal login returns to user-dashboard.html (class
+  picker, still signed in there); a direct admin login returns to
+  personnel-login.html.
 - DIA/DSA dashboards call POST `/api/users/logout`, which does not exist in
   those apps (404). This was already the case before this branch. A lock entry
   for a signed-out token stays until it expires; this is harmless, because the
@@ -218,8 +225,7 @@ for other routes. Chromium was driven by Playwright.
    - in NAVY, the `users.token` check and renewal for normal and class-switched
      logins;
    - an async export and a payroll calculation started before locking.
-5. Decide the open questions: unlocking with an account number in DIA/DSA, and
-   in-memory versus Redis lock state.
+5. Decide the open question: in-memory versus Redis lock state.
 6. Open one pull request per repository against its default branch (NAVY and
    DIA: `master`; DSA: `main`). Merging `master` deploys NAVY and DIA to the live
    server.

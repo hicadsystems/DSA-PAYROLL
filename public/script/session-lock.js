@@ -35,6 +35,7 @@
   // same rule as lib/sessionLock.js allowedWhileLocked: reads of work already running
   var RUNNING_WORK_SEGMENT =
     /^(status|progress|result|results|download|downloads|job|jobs)$|(^|-)(status|progress)($|-)/i;
+  var credLabel = "Password"; // what unlocks: the server can say "Password or account number"
   var ALWAYS_THROUGH = /^\/(api\/session\/|api\/users\/logout|auth\/users\/logout|async-jobs\/)/;
 
   var innerFetch = window.fetch.bind(window);
@@ -274,7 +275,7 @@
       '<p id="sl-reason" class="sl-reason"></p>' +
       '<p class="sl-name"></p><p class="sl-id"></p>' +
       '<input type="text" name="username" autocomplete="username" hidden>' +
-      '<label for="sl-pass">Password</label>' +
+      '<label for="sl-pass" class="sl-pass-label">' + credLabel + '</label>' +
       '<div class="sl-field"><input id="sl-pass" type="password" name="password" autocomplete="current-password">' +
       '<button type="button" class="sl-eye" aria-label="Show password"><i class="fas fa-eye"></i></button></div>' +
       '<div class="sl-err" role="alert"></div>' +
@@ -286,7 +287,7 @@
     var q = function (s) { return root.querySelector(s); };
     var parts = {
       root: root, card: q(".sl-card"), pass: q("#sl-pass"), err: q(".sl-err"), reason: q(".sl-reason"),
-      name: q(".sl-name"), id: q(".sl-id"), initials: q(".sl-initials"), user: q('input[name="username"]'),
+      label: q(".sl-pass-label"), name: q(".sl-name"), id: q(".sl-id"), initials: q(".sl-initials"), user: q('input[name="username"]'),
       submit: q(".sl-unlock"), out: q(".sl-out"), eye: q(".sl-eye"),
     };
     parts.eye.addEventListener("click", function () {
@@ -525,6 +526,11 @@
           if (!r.ok) return;
           var m = Number(r.data.idleMinutes);
           if (Number.isFinite(m) && m > 0) idleMs = m * 60 * 1000;
+          // DIA/DSA sign in with a password or the bank account number; say so on the lock screen
+          if (r.data.credentialLabel) {
+            credLabel = String(r.data.credentialLabel);
+            if (ui && ui.label) ui.label.textContent = credLabel;
+          }
           if (r.data.locked) lock(r.data.reason || "idle", { server: false });
         })
         .catch(function () { /* keep the default */ });
