@@ -525,11 +525,14 @@
           canvas.width = width;
           canvas.height = height;
 
+          // JPEG has no transparency: a PNG/WebP/GIF/SVG logo drawn to JPEG gets a black
+          // background. Only a JPEG upload stays JPEG; everything else is saved as PNG.
+          const outType = file.type === "image/jpeg" ? "image/jpeg" : "image/png";
           const ctx = canvas.getContext("2d");
           ctx.drawImage(img, 0, 0, width, height);
 
           // Convert to base64 with compression
-          const base64 = canvas.toDataURL("image/jpeg", quality).split(",")[1];
+          const base64 = canvas.toDataURL(outType, quality).split(",")[1];
           resolve(base64);
         };
 
@@ -565,7 +568,7 @@
 
       // Preview image
       document.getElementById("companyLogo").src =
-        "data:image/jpeg;base64," + compressedBase64;
+        (file.type === "image/jpeg" ? "data:image/jpeg;base64," : "data:image/png;base64,") + compressedBase64;
 
       // Auto-save the logo
       await saveLogoToServer(compressedBase64);

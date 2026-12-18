@@ -2,8 +2,8 @@
  * Lock screen for the payroll dashboard (replaces the inactivity logout).
  *
  * The screen locks after the idle time (the server's setting, GET
- * /api/session/status idleMinutes, 5 by default) or from Lock Screen (header
- * and sidebar). While locked the page underneath is hidden and inert but stays
+ * /api/session/status idleMinutes, 5 by default) or from the Lock Screen button in the
+ * header. While locked the page underneath is hidden and inert but stays
  * loaded: the open section and any half-filled form are kept, and work already
  * running (reports, calculations, exports, polling) carries on. The server
  * refuses the session's other requests with 423 until it is unlocked
@@ -501,17 +501,6 @@
         b.addEventListener("click", function () { lock("manual"); });
       });
       group.parentNode.insertBefore(g, group.nextSibling);
-    }
-    var logoutBtn = document.querySelector("#sidebar button.logout");
-    var li = logoutBtn && logoutBtn.closest("li");
-    if (li && !document.getElementById("lockScreenSidebarBtn")) {
-      var item = document.createElement("li");
-      item.className = "relative";
-      item.innerHTML =
-        '<button id="lockScreenSidebarBtn" type="button" class="w-full flex items-center justify-center gap-2 text-navy font-bold rounded py-2 hover:bg-amber-100/25">' +
-        '<i class="fas fa-lock"></i> Lock Screen</button>';
-      item.querySelector("button").addEventListener("click", function () { lock("manual"); });
-      li.parentNode.insertBefore(item, li);
     }
   }
 
