@@ -192,6 +192,19 @@
 
 
 <script>
+  // A future exit date means the person is still serving until that date:
+  // they stay in Current Personnel. An exit type, or an exit date that is
+  // today or past, means they have left. Dates are YYYYMMDD (YYYY-MM-DD also read).
+  window.hasActuallyExited = window.hasActuallyExited || function (dateLeft, exitType) {
+    if (exitType !== undefined && exitType !== null && String(exitType).trim() !== '') return true;
+    if (dateLeft === undefined || dateLeft === null || String(dateLeft).trim() === '') return false;
+    const d = String(dateLeft).replace(/\D/g, '').slice(0, 8);
+    if (d.length !== 8) return true;
+    const now = new Date();
+    const today = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    return d <= today;
+  };
+
   // Old Personnel Management Script
   const auth = window.authService;
   const OLD_API_BASE = '/personnel';
@@ -653,7 +666,7 @@
       nameDisplay.textContent = fullName || employeeData.Empl_ID;
 
       if (messageType === 'statusChanged') {
-        const newStatus = (employeeData.DateLeft || employeeData.exittype) ? 'INACTIVE' : 'ACTIVE';
+        const newStatus = hasActuallyExited(employeeData.DateLeft, employeeData.exittype) ? 'INACTIVE' : 'ACTIVE';
         if (titleEl) titleEl.textContent = 'Employee Status Changed!';
         if (msgEl) msgEl.innerHTML = `<span class="font-medium">${fullName || employeeData.Empl_ID}</span> status changed to <span class="font-bold text-${newStatus === 'ACTIVE' ? 'green' : 'red'}-600">${newStatus}</span>.`;
         if (detailEl) detailEl.textContent = "This employee doesn't match your current filters.";

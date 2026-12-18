@@ -615,6 +615,19 @@
 </div>
 
 <script>
+  // A future exit date means the person is still serving until that date:
+  // they stay in Current Personnel. An exit type, or an exit date that is
+  // today or past, means they have left. Dates are YYYYMMDD (YYYY-MM-DD also read).
+  window.hasActuallyExited = window.hasActuallyExited || function (dateLeft, exitType) {
+    if (exitType !== undefined && exitType !== null && String(exitType).trim() !== '') return true;
+    if (dateLeft === undefined || dateLeft === null || String(dateLeft).trim() === '') return false;
+    const d = String(dateLeft).replace(/\D/g, '').slice(0, 8);
+    if (d.length !== 8) return true;
+    const now = new Date();
+    const today = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    return d <= today;
+  };
+
   const auth = window.authService;
 // Complete Personnel Management Script
 const API_BASE = '/personnel';
@@ -2781,8 +2794,7 @@ async function submitPersonnelForm() {
 
       const dateLeftVal = personnelData.DateLeft;
       const exitTypeVal = personnelData.exittype;
-      const hasExited = (dateLeftVal && dateLeftVal !== null && dateLeftVal !== '') ||
-                        (exitTypeVal && exitTypeVal !== null && exitTypeVal !== '');
+      const hasExited = hasActuallyExited(dateLeftVal, exitTypeVal);
 
       const wasInCurrent = localStorage.getItem('navigatedFromCurrentPersonnel') === 'true';
       const wasInOld = localStorage.getItem('navigatedFromOldPersonnel') === 'true';
@@ -2974,9 +2986,7 @@ async function submitPersonnelForm() {
       const dateLeftVal = personnelData.DateLeft;
       const exitTypeVal = personnelData.exittype;
 
-      const hasExited =
-        (dateLeftVal && dateLeftVal !== null && dateLeftVal !== '') ||
-        (exitTypeVal && exitTypeVal !== null && exitTypeVal !== '');
+      const hasExited = hasActuallyExited(dateLeftVal, exitTypeVal);
 
       const redirectSection = hasExited ? 'old-personnel' : 'current-personnel';
       const redirectTitle = hasExited ? 'Old Personnel' : 'Current Personnel';
