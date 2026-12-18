@@ -163,12 +163,11 @@ router.get("/employees-current", verifyToken, async (req, res) => {
       SELECT hr.Empl_ID, hr.Title, hr.Surname, hr.OtherName, tt.rank_order
       FROM hr_employees hr
       LEFT JOIN py_title tt ON tt.Titlecode = hr.Title
-      WHERE (hr.exittype IS NULL OR hr.exittype = '')
-        AND (
-              hr.DateLeft IS NULL
-              OR hr.DateLeft = ''
-              OR hr.DateLeft > DATE_FORMAT(CURDATE(), '%Y%m%d')
-            )
+      WHERE (
+          -- a future exit date keeps the person current until that date, whatever the exit type
+          REPLACE(COALESCE(hr.DateLeft, ''), '-', '') > DATE_FORMAT(CURDATE(), '%Y%m%d')
+          OR (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') = '' AND (hr.exittype IS NULL OR hr.exittype = ''))
+        )
         AND hr.payrollclass = ?
       ORDER BY tt.rank_order DESC, hr.Empl_ID ASC
     `,
@@ -219,11 +218,10 @@ router.get("/employees-current-pages", verifyToken, async (req, res) => {
       SELECT COUNT(*) as total
       FROM hr_employees hr
       LEFT JOIN py_title tt ON tt.Titlecode = hr.Title
-      WHERE (hr.exittype IS NULL OR hr.exittype = '')
-        AND (
-          hr.DateLeft IS NULL
-          OR hr.DateLeft = ''
-          OR hr.DateLeft > DATE_FORMAT(CURDATE(), '%Y%m%d')
+      WHERE (
+          -- a future exit date keeps the person current until that date, whatever the exit type
+          REPLACE(COALESCE(hr.DateLeft, ''), '-', '') > DATE_FORMAT(CURDATE(), '%Y%m%d')
+          OR (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') = '' AND (hr.exittype IS NULL OR hr.exittype = ''))
         )
         AND hr.payrollclass = ?
     `,
@@ -239,11 +237,10 @@ router.get("/employees-current-pages", verifyToken, async (req, res) => {
       SELECT hr.Empl_ID, hr.Title, hr.Surname, hr.OtherName, tt.rank_order
       FROM hr_employees hr
       LEFT JOIN py_title tt ON tt.Titlecode = hr.Title
-      WHERE (hr.exittype IS NULL OR hr.exittype = '')
-        AND (
-          hr.DateLeft IS NULL
-          OR hr.DateLeft = ''
-          OR hr.DateLeft > DATE_FORMAT(CURDATE(), '%Y%m%d')
+      WHERE (
+          -- a future exit date keeps the person current until that date, whatever the exit type
+          REPLACE(COALESCE(hr.DateLeft, ''), '-', '') > DATE_FORMAT(CURDATE(), '%Y%m%d')
+          OR (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') = '' AND (hr.exittype IS NULL OR hr.exittype = ''))
         )
         AND hr.payrollclass = ?
       ORDER BY tt.rank_order DESC, hr.Empl_ID ASC
@@ -302,11 +299,10 @@ router.get("/employees-current/search", verifyToken, async (req, res) => {
 
     // Base WHERE clause
     let whereClause = `
-      WHERE (hr.exittype IS NULL OR hr.exittype = '')
-        AND (
-          hr.DateLeft IS NULL
-          OR hr.DateLeft = ''
-          OR hr.DateLeft > DATE_FORMAT(CURDATE(), '%Y%m%d')
+      WHERE (
+          -- a future exit date keeps the person current until that date, whatever the exit type
+          REPLACE(COALESCE(hr.DateLeft, ''), '-', '') > DATE_FORMAT(CURDATE(), '%Y%m%d')
+          OR (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') = '' AND (hr.exittype IS NULL OR hr.exittype = ''))
         )
         AND hr.payrollclass = ?
     `;
@@ -453,12 +449,10 @@ router.get("/employees-old", verifyToken, async (req, res) => {
       SELECT hr.Empl_ID, hr.Title, hr.Surname, hr.OtherName, tt.rank_order
       FROM hr_employees hr
       LEFT JOIN py_title tt ON tt.Titlecode = hr.Title
-      WHERE ((hr.exittype IS NOT NULL AND hr.exittype <> '')
-          OR (
-            hr.DateLeft IS NOT NULL
-            AND hr.DateLeft <> ''
-            AND hr.DateLeft <= DATE_FORMAT(CURDATE(), '%Y%m%d')
-          )) 
+      WHERE (
+          (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') <> '' AND REPLACE(COALESCE(hr.DateLeft, ''), '-', '') <= DATE_FORMAT(CURDATE(), '%Y%m%d'))
+          OR (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') = '' AND hr.exittype IS NOT NULL AND hr.exittype <> '')
+        ) 
         AND hr.payrollclass = ?
       ORDER BY tt.rank_order DESC, hr.Empl_ID ASC
       `,
@@ -498,12 +492,10 @@ router.get("/employees-old-pages", verifyToken, async (req, res) => {
       SELECT COUNT(*) as total
       FROM hr_employees hr
       LEFT JOIN py_title tt ON tt.Titlecode = hr.Title
-      WHERE ((hr.exittype IS NOT NULL AND hr.exittype <> '')
-          OR (
-            hr.DateLeft IS NOT NULL
-            AND hr.DateLeft <> ''
-            AND hr.DateLeft <= DATE_FORMAT(CURDATE(), '%Y%m%d')
-          )) 
+      WHERE (
+          (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') <> '' AND REPLACE(COALESCE(hr.DateLeft, ''), '-', '') <= DATE_FORMAT(CURDATE(), '%Y%m%d'))
+          OR (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') = '' AND hr.exittype IS NOT NULL AND hr.exittype <> '')
+        ) 
         AND hr.payrollclass = ?
     `,
       [payrollClass],
@@ -518,12 +510,10 @@ router.get("/employees-old-pages", verifyToken, async (req, res) => {
       SELECT hr.Empl_ID, hr.Title, hr.Surname, hr.OtherName, tt.rank_order
       FROM hr_employees hr
       LEFT JOIN py_title tt ON tt.Titlecode = hr.Title
-      WHERE ((hr.exittype IS NOT NULL AND hr.exittype <> '')
-          OR (
-            hr.DateLeft IS NOT NULL
-            AND hr.DateLeft <> ''
-            AND hr.DateLeft <= DATE_FORMAT(CURDATE(), '%Y%m%d')
-          )) 
+      WHERE (
+          (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') <> '' AND REPLACE(COALESCE(hr.DateLeft, ''), '-', '') <= DATE_FORMAT(CURDATE(), '%Y%m%d'))
+          OR (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') = '' AND hr.exittype IS NOT NULL AND hr.exittype <> '')
+        ) 
         AND hr.payrollclass = ?
       ORDER BY tt.rank_order DESC, hr.Empl_ID ASC
       LIMIT ? OFFSET ?
@@ -581,12 +571,10 @@ router.get("/employees-old/search", verifyToken, async (req, res) => {
 
     // Base WHERE clause
     let whereClause = `
-      WHERE ((hr.exittype IS NOT NULL AND hr.exittype <> '')
-          OR (
-            hr.DateLeft IS NOT NULL
-            AND hr.DateLeft <> ''
-            AND hr.DateLeft <= DATE_FORMAT(CURDATE(), '%Y%m%d')
-          )) 
+      WHERE (
+          (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') <> '' AND REPLACE(COALESCE(hr.DateLeft, ''), '-', '') <= DATE_FORMAT(CURDATE(), '%Y%m%d'))
+          OR (REPLACE(COALESCE(hr.DateLeft, ''), '-', '') = '' AND hr.exittype IS NOT NULL AND hr.exittype <> '')
+        ) 
         AND hr.payrollclass = ?
     `;
 
