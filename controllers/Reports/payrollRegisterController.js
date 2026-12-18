@@ -415,7 +415,7 @@ class PayrollRegisterController extends BaseReportController {
 
       // ── 4. Build columns ───────────────────────────────────────────────────
       const columns = [
-        { header: "S/N", key: "sn", width: 6, align: "center" },
+        { header: "S/N", key: "sn", width: 5, align: "center" },
         { header: "Svc No.", key: "serviceno", width: 14, align: "center" },
         { header: "Rank", key: "title", width: 10, align: "left" },
         { header: "Full Name", key: "fullname", width: 28, align: "left" },

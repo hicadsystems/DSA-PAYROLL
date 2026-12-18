@@ -84,7 +84,7 @@ class ControlSheetController extends BaseReportController {
         : className;
 
       const columns = [
-        { header: "S/N", key: "sn", width: 8, align: "center" },
+        { header: "S/N", key: "sn", width: 5, align: "center" },
         { header: "Payment Type", key: "payment_type", width: 15 },
         {
           header: "Payment Description",

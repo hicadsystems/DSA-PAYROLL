@@ -159,6 +159,11 @@
           display: table-row-group;
         }
       }
+    
+      /* S/N column: numbered by a CSS counter, one count per table */
+      table { counter-reset: sn; }
+      td.sn::before { counter-increment: sn; content: counter(sn); }
+      th.sn, td.sn { width: 1%; white-space: nowrap; text-align: center; padding-left: 1px !important; padding-right: 1px !important; }
     </style>
   </head>
   <body>
@@ -187,7 +192,7 @@
     <table>
       <thead>
         <tr>
-          <th style="width: 8%">Svc No</th>
+          <th class="sn">S/N</th><th style="width: 8%">Svc No</th>
           <th style="width: 6%">Rank</th>
           <th style="width: 30%">Full Name</th>
           <th style="width: 9%">Basic Pay</th>
@@ -202,7 +207,7 @@
       <tbody>
         {{#each data}}
         <tr class="{{#eq status 'ERROR'}}error-row{{else}}balanced-row{{/eq}}">
-          <td>{{employee_number}}</td>
+          <td class="sn"></td><td>{{employee_number}}</td>
           <td>{{title_description}} {{title}}</td>
           <td style="white-space: nowrap; font-weight: bold">
             {{employee_name}}
@@ -223,7 +228,7 @@
       </tbody>
       <tfoot>
         <tr class="grand-total-row">
-          <td style="width: 25%" colspan="2"><strong>GRAND TOTALS</strong></td>
+          <td style="width: 25%" colspan="3"><strong>GRAND TOTALS</strong></td>
           <td class="text-center">
             <strong>{{grandTotals.total_employees}}</strong>
           </td>

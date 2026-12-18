@@ -609,7 +609,7 @@ async function exportEmployeeChangeHistory(req, res, data, period) {
 
     // Prepare columns
     const columns = [
-      { header: "S/N", key: "sn", width: 8, align: "center" },
+      { header: "S/N", key: "sn", width: 5, align: "center" },
       { header: "Employee ID", key: "employee_id", width: 15 },
       { header: "Full Name", key: "full_name", width: 30 },
       { header: "Title", key: "title", width: 15 },

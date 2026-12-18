@@ -279,7 +279,7 @@ async function createAllowancesExcel(workbook, period) {
   });
 
   const columns = [
-    { header: "S/N", key: "sn", width: 6, align: "center" },
+    { header: "S/N", key: "sn", width: 5, align: "center" },
     { header: "Code", key: "his_type", width: 10 },
     { header: "Allowance Name", key: "allowance_name", width: 30 },
     { header: "Employees", key: "employee_count", width: 12, align: "center" },
@@ -367,7 +367,7 @@ async function createBankExcel(workbook, period) {
   });
 
   const columns = [
-    { header: "S/N", key: "sn", width: 6, align: "center" },
+    { header: "S/N", key: "sn", width: 5, align: "center" },
     { header: "Svc No.", key: "employee_id", width: 12 },
     { header: "Full Name", key: "full_name", width: 30 },
     { header: "Bank Code", key: "bankcode", width: 12 },
@@ -439,7 +439,7 @@ async function createDeductionsExcel(workbook, period) {
   });
 
   const columns = [
-    { header: "S/N", key: "sn", width: 6, align: "center" },
+    { header: "S/N", key: "sn", width: 5, align: "center" },
     { header: "Code", key: "his_type", width: 10 },
     { header: "Deduction Name", key: "deduction_name", width: 30 },
     { header: "Employees", key: "employee_count", width: 12, align: "center" },
@@ -528,7 +528,7 @@ async function createTaxExcel(workbook, period) {
   });
 
   const columns = [
-    { header: "S/N", key: "sn", width: 6, align: "center" },
+    { header: "S/N", key: "sn", width: 5, align: "center" },
     { header: "Emp ID", key: "employee_id", width: 10 },
     { header: "Full Name", key: "full_name", width: 28 },
     { header: "Grade", key: "gradelevel", width: 10, align: "center" },
@@ -629,7 +629,7 @@ async function createDepartmentExcel(workbook, period) {
   );
 
   const columns = [
-    { header: "S/N", key: "sn", width: 6, align: "center" },
+    { header: "S/N", key: "sn", width: 5, align: "center" },
     { header: "Department/Location", key: "department", width: 25 },
     { header: "Employees", key: "employee_count", width: 12, align: "center" },
     {
@@ -727,7 +727,7 @@ async function createGradeExcel(workbook, period) {
   });
 
   const columns = [
-    { header: "S/N", key: "sn", width: 6, align: "center" },
+    { header: "S/N", key: "sn", width: 5, align: "center" },
     { header: "Grade Level", key: "grade", width: 12 },
     { header: "Grade Type", key: "gradetype", width: 15 },
     { header: "Employees", key: "employee_count", width: 12, align: "center" },

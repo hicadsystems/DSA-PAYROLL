@@ -269,7 +269,12 @@
         pointer-events: none;
       }
     }
-  </style>
+  
+      /* S/N column: numbered by a CSS counter, one count per table */
+      table { counter-reset: sn; }
+      td.sn::before { counter-increment: sn; content: counter(sn); }
+      th.sn, td.sn { width: 1%; white-space: nowrap; text-align: center; padding-left: 1px !important; padding-right: 1px !important; }
+    </style>
 </head>
 <body>
   <div class="header-wrapper">
@@ -357,7 +362,7 @@
         <table class="employees-table">
           <thead>
             <tr>
-              <th style="width: 10%;">Svc No.</th>
+              <th class="sn">S/N</th><th style="width: 10%;">Svc No.</th>
               <th style="width: 22%;">Full Name</th>
               <th style="width: 8%;">Title</th>
               <th style="width: 8%;">G/Level</th>
@@ -370,7 +375,7 @@
           <tbody>
             {{#each this.employees}}
               <tr {{#if this.date_left}}class="inactive"{{/if}}>
-                <td style="white-space: nowrap">{{this.employee_id}}</td>
+                <td class="sn"></td><td style="white-space: nowrap">{{this.employee_id}}</td>
                 <td>{{this.full_name}}</td>
                 <td>{{this.title_code}}</td>
                 <td style="text-align: center;">{{this.gradelevel}}</td>

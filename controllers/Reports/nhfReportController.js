@@ -200,7 +200,7 @@ class NHFReportController extends BaseReportController {
         // DETAILED REPORT
         // ==========================================================================
         const columns = [
-          { header: "S/N", key: "sn", width: 8, align: "center" },
+          { header: "S/N", key: "sn", width: 5, align: "center" },
           { header: "Svc No.", key: "employee_id", width: 15 },
           { header: "Rank", key: "Title", width: 12 },
           { header: "Full Name", key: "full_name", width: 40 },
