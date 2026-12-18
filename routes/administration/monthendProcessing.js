@@ -399,8 +399,11 @@ router.post('/process-yearend', verifyToken, async (req, res) => {
     console.log(`   User: ${userFullname}`);
 
     // Validate company
+    // The company profile lives in the master database (the one Company Profile edits),
+    // not in the payroll class database.
+    const profileDb = typeof pool.getMasterDb === "function" ? pool.getMasterDb() : currentDb;
     const [companyRows] = await pool.query(
-      `SELECT comp_code, comp_name FROM ${currentDb}.py_paysystem;`
+      `SELECT comp_code, comp_name FROM ${profileDb}.py_paysystem ORDER BY Id LIMIT 1;`
     );
 
     if (companyRows.length === 0) {
