@@ -55,13 +55,17 @@ exports.runCalculations = async (year, month, user, userId) => {
           (SELECT ROUND(COALESCE(SUM(COALESCE(his_netmth, 0) + COALESCE(his_roundup, 0)), 0), 2) 
           FROM py_mastercum WHERE his_type = sr.mth) as total_net_with_roundup,
           
+          -- Pay and deduction rows count only for staff calculated this month
+          -- (py_mastercum row for the month); rows left behind by staff who
+          -- have exited or were stopped are not part of this payroll.
           -- From detail breakdown, less PAYE (PAYE is held in py_mastercum, not as a pay element)
           ROUND((SELECT
               COALESCE(SUM(CASE WHEN LEFT(his_type, 2) IN ('BP', 'BT') THEN amtthismth ELSE 0 END), 0) -
               COALESCE(SUM(CASE WHEN LEFT(his_type, 2) = 'PR' THEN amtthismth ELSE 0 END), 0) -
               COALESCE(SUM(CASE WHEN LEFT(his_type, 2) = 'PL' THEN amtthismth ELSE 0 END), 0) +
               COALESCE(SUM(CASE WHEN LEFT(his_type, 2) = 'PT' THEN amtthismth ELSE 0 END), 0)
-          FROM py_masterpayded) -
+          FROM py_masterpayded
+          WHERE his_empno IN (SELECT his_empno FROM py_mastercum WHERE his_type = sr.mth)) -
           (SELECT COALESCE(SUM(his_taxmth), 0) FROM py_mastercum WHERE his_type = sr.mth), 2) as total_net_detail,
           
           -- Gross pay
@@ -72,13 +76,15 @@ exports.runCalculations = async (year, month, user, userId) => {
           (SELECT ROUND(COALESCE(SUM(his_taxmth), 0), 2) 
           FROM py_mastercum WHERE his_type = sr.mth) as total_tax,
           
-          -- Deductions
-          (SELECT ROUND(COALESCE(SUM(CASE WHEN LEFT(his_type, 2) = 'PR' THEN amtthismth ELSE 0 END), 0), 2)
-          FROM py_masterpayded) as total_deductions,
+          -- Deductions (PR) and loans (PL)
+          (SELECT ROUND(COALESCE(SUM(CASE WHEN LEFT(his_type, 2) IN ('PR', 'PL') THEN amtthismth ELSE 0 END), 0), 2)
+          FROM py_masterpayded
+          WHERE his_empno IN (SELECT his_empno FROM py_mastercum WHERE his_type = sr.mth)) as total_deductions,
           
           -- Allowances
           (SELECT ROUND(COALESCE(SUM(CASE WHEN LEFT(his_type, 2) = 'PT' THEN amtthismth ELSE 0 END), 0), 2)
-          FROM py_masterpayded) as total_allowances,
+          FROM py_masterpayded
+          WHERE his_empno IN (SELECT his_empno FROM py_mastercum WHERE his_type = sr.mth)) as total_allowances,
           
           -- Employee count
           (SELECT COUNT(DISTINCT his_empno) 
@@ -92,7 +98,8 @@ exports.runCalculations = async (year, month, user, userId) => {
                       COALESCE(SUM(CASE WHEN LEFT(his_type, 2) = 'PR' THEN amtthismth ELSE 0 END), 0) -
                       COALESCE(SUM(CASE WHEN LEFT(his_type, 2) = 'PL' THEN amtthismth ELSE 0 END), 0) +
                       COALESCE(SUM(CASE WHEN LEFT(his_type, 2) = 'PT' THEN amtthismth ELSE 0 END), 0)
-              FROM py_masterpayded) +
+              FROM py_masterpayded
+          WHERE his_empno IN (SELECT his_empno FROM py_mastercum WHERE his_type = sr.mth)) +
               (SELECT COALESCE(SUM(his_taxmth), 0) FROM py_mastercum WHERE his_type = sr.mth)
           ), 2) as variance,
           
@@ -105,7 +112,8 @@ exports.runCalculations = async (year, month, user, userId) => {
                           COALESCE(SUM(CASE WHEN LEFT(his_type, 2) = 'PR' THEN amtthismth ELSE 0 END), 0) -
                           COALESCE(SUM(CASE WHEN LEFT(his_type, 2) = 'PL' THEN amtthismth ELSE 0 END), 0) +
                           COALESCE(SUM(CASE WHEN LEFT(his_type, 2) = 'PT' THEN amtthismth ELSE 0 END), 0)
-                  FROM py_masterpayded) +
+                  FROM py_masterpayded
+          WHERE his_empno IN (SELECT his_empno FROM py_mastercum WHERE his_type = sr.mth)) +
                   (SELECT COALESCE(SUM(his_taxmth), 0) FROM py_mastercum WHERE his_type = sr.mth)
               ) < 1
               THEN 'BALANCED'
