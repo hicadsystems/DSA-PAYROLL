@@ -276,6 +276,11 @@
     var root = document.createElement(typeof HTMLDialogElement === "function" ? "dialog" : "div");
     root.id = "session-lock";
     root.addEventListener("cancel", function (e) { e.preventDefault(); }); // Escape must not close it
+    // Keys typed on the lock screen are its own: page shortcuts and section
+    // key handlers listening on the document must not see or cancel them.
+    ["keydown", "keypress", "keyup", "input", "paste"].forEach(function (type) {
+      root.addEventListener(type, function (e) { e.stopPropagation(); });
+    });
     root.setAttribute("role", "dialog");
     root.setAttribute("aria-modal", "true");
     root.setAttribute("aria-labelledby", "sl-title");
@@ -367,6 +372,7 @@
     }
   }
 
+  var focusGuard = null;
   function show(reason) {
     document.documentElement.classList.add("session-locked");
     if (!document.body) return; // built at DOMContentLoaded
@@ -375,7 +381,8 @@
     if (lastFocus && lastFocus.blur) lastFocus.blur();
     fillUser();
     ui.reason.textContent = REASONS[reason] || REASONS.idle;
-    ui.pass.value = "";
+    var already = !!(ui.root && ui.root.open);
+    if (!already) ui.pass.value = ""; // showing it again must not wipe what is being typed
     ui.submit.disabled = false;
     clearError();
     setInert(true);
@@ -390,7 +397,24 @@
       });
       dialogWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
     }
-    setTimeout(function () { if (locked) ui.pass.focus(); }, 50);
+    if (!focusGuard) {
+      // nothing on the page may take the keyboard away from the password field
+      focusGuard = function (e) {
+        if (!locked || !ui || !ui.root) return;
+        if (!ui.root.contains(e.target)) {
+          e.stopPropagation();
+          setTimeout(function () { if (locked && !ui.root.contains(document.activeElement)) ui.pass.focus(); }, 0);
+        }
+      };
+      document.addEventListener("focusin", focusGuard, true);
+      // window capture runs before any page handler on the document
+      ["keydown", "keypress", "keyup", "beforeinput", "input"].forEach(function (type) {
+        window.addEventListener(type, function (e) {
+          if (locked && ui && ui.root && ui.root.contains(e.target)) e.stopImmediatePropagation();
+        }, true);
+      });
+    }
+    if (!already || document.activeElement !== ui.pass) setTimeout(function () { if (locked && !ui.root.contains(document.activeElement)) ui.pass.focus(); }, 50);
   }
 
   function hide() {
