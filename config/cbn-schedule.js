@@ -7,8 +7,12 @@ module.exports = {
   theme: "#1e40af",
   // Cover page layout: "schedule" = E-Payment Schedule (as DIA sends it),
   // "letter" = letter to the Branch Controller with the total in words (DSA)
-  letterStyle: "schedule",
-  // The agency's account at CBN, printed on the schedule.
+  letterStyle: "letter",
+  // "... debit our Operations Account number ..." in the letter
+  accountLabel: "Operations Account",
+  // Upload sheet styled like the DSA sample, plus the cover letter as a second sheet
+  excel: { fontSize: 18, borders: true, amountFormat: "0.00", letterSheet: true },
+  // The agency's account at CBN, printed on the schedule and used on the DR line.
   // Left blank, the PDF prints a line to write it on.
   cbnAccountNumber: "0020459861077",
   cbnBranchLines: ["The Branch Controller,", "Central Bank of Nigeria,", "Garki, Abuja"],

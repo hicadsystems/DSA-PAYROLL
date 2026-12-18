@@ -184,7 +184,52 @@ const LIGHT_BOX = { top: LIGHT, bottom: LIGHT, left: LIGHT, right: LIGHT };
 const THIN = { style: "thin" };
 const BOX = { top: THIN, bottom: THIN, left: THIN, right: THIN };
 
-function addScheduleSheet(workbook, exporter, rows, filters, valueDate) {
+// ── Company logo on the Excel sheets ──────────────────────────────────────
+// Pixel size of a PNG or JPEG, to keep the logo's proportions.
+function imageSize(buf) {
+  try {
+    if (buf[0] === 0x89 && buf[1] === 0x50) return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+    if (buf[0] === 0xff && buf[1] === 0xd8) {
+      for (let i = 2; i < buf.length - 9; ) {
+        if (buf[i] !== 0xff) { i++; continue; }
+        const m = buf[i + 1];
+        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+          return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7) };
+        }
+        i += 2 + buf.readUInt16BE(i + 2);
+      }
+    }
+  } catch (_) { /* unknown format */ }
+  return { w: 1, h: 1 };
+}
+
+// Places the Company Profile logo with its centre at the middle of the used
+// columns, its top at the given (0-based) row. Returns false when there is no
+// usable logo.
+function addCentredLogo(workbook, ws, profile, columnWidths, topRow, heightPx) {
+  const buf = profile && profile.logoBuffer;
+  let ext = String((profile && profile.logoExtension) || "").toLowerCase();
+  if (ext === "jpg") ext = "jpeg";
+  if (!buf || !["png", "jpeg", "gif"].includes(ext)) return false;
+  const size = imageSize(buf);
+  const width = Math.round(heightPx * (size.w / (size.h || 1)));
+  const px = columnWidths.map((w) => w * 7 + 5); // Excel column width -> pixels (approx.)
+  let x = px.reduce((s, w) => s + w, 0) / 2 - width / 2;
+  let col = 0;
+  while (col < px.length - 1 && x > px[col]) { x -= px[col]; col++; }
+  const id = workbook.addImage({ buffer: buf, extension: ext });
+  // Offsets in EMU (9525 per pixel): a fractional column would be measured in
+  // default-width columns, not the real ones.
+  const row = Math.floor(topRow);
+  ws.addImage(id, {
+    tl: { nativeCol: col, nativeColOff: Math.round(x * 9525), nativeRow: row, nativeRowOff: Math.round((topRow - row) * 20 * 9525) },
+    ext: { width, height: heightPx },
+    editAs: "oneCell",
+  });
+  return true;
+}
+
+function addScheduleSheet(workbook, exporter, rows, filters, valueDate, profile) {
   const ws = workbook.addWorksheet("CBN Schedule", {
     pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
@@ -210,6 +255,11 @@ function addScheduleSheet(workbook, exporter, rows, filters, valueDate) {
     locationLine(filters),
     columns.length,
   );
+  // Company logo, centred under the header (rows are 1-based, the image anchor 0-based)
+  if (addCentredLogo(workbook, ws, profile, columns.map((c) => c.width), row - 1 + 0.15, 64)) {
+    for (let i = 0; i < 4; i++) ws.getRow(row + i).height = 15;
+    row += 4;
+  }
   exporter.addColumnHeaders(ws, columns, row);
   ws.views = [{ state: "frozen", ySplit: row, topLeftCell: `A${row + 1}` }];
   row++;
@@ -305,8 +355,8 @@ async function sendExcel(rows, filters, req, res) {
   workbook.creator = profile.name.toUpperCase();
   workbook.created = new Date();
 
-  addScheduleSheet(workbook, exporter, rows, filters, valueDate);
-  if ((cbnConfig.excel || {}).letterSheet) addLetterSheet(workbook, exporter, rows, filters);
+  addScheduleSheet(workbook, exporter, rows, filters, valueDate, profile);
+  if ((cbnConfig.excel || {}).letterSheet) addLetterSheet(workbook, exporter, rows, filters, profile);
   addUploadSheet(workbook, rows, valueDate);
 
   exportFilename.setDownloadHeaders(res, await fileName(req, filters, "xlsx"));
@@ -334,7 +384,7 @@ function letterParagraph(total) {
 }
 
 // Cover letter as an Excel sheet (DSA), styled like the other exports
-function addLetterSheet(workbook, exporter, rows, filters) {
+function addLetterSheet(workbook, exporter, rows, filters, profile) {
   const { purpose, banks, total } = letterFigures(rows, filters);
   const primary = exporter.config.colors.primary;
   const ws = workbook.addWorksheet("Cover Letter", {
@@ -361,6 +411,8 @@ function addLetterSheet(workbook, exporter, rows, filters) {
     return c;
   };
   text(r, 1, "Ref No: ");
+  // Company logo in the middle, beside Ref No and the addressee
+  addCentredLogo(workbook, ws, profile, columns.map((c) => c.width), r - 1 + 0.1, 80);
   r += 2;
   const branch = cbnConfig.cbnBranchLines || [];
   branch.forEach((b, i) => {
