@@ -4,6 +4,7 @@
 const jsreport = require("jsreport-core")();
 const chromiumPdfGenerator = require("../../lib/chromiumPdfGenerator");
 const pdfGate = require("../../lib/pdfGate");
+const { addPageNumbers } = require("../../lib/pdfPageNumbers");
 
 // Every PDF in the app is rendered by the ONE shared Chromium in
 // lib/chromiumPdfGenerator.js, at most PDF_MAX_CONCURRENT at a time
@@ -275,7 +276,7 @@ class BaseReportController {
           options: pdfOptions.options || {},
         }), { priority: pdfOptions.priority || "low" });
         console.log("✅ PDF generated successfully with JSReport");
-        return result.content;
+        return addPageNumbers(result.content);
       } catch (jsreportError) {
         console.error(
           "⚠️  JSReport failed, switching to Chromium fallback:",
@@ -303,7 +304,7 @@ class BaseReportController {
     });
 
     console.log("✅ PDF generated successfully with Chromium fallback");
-    return pdfBuffer;
+    return addPageNumbers(pdfBuffer);
   }
 
   // ==========================================================================
@@ -321,7 +322,14 @@ class BaseReportController {
   // manages its own process pool differently.
   // ==========================================================================
 
-  async generateBatchedPDF(
+  // Batched PDF (payslips), page-numbered once after the batches are merged.
+  async generateBatchedPDF(templatePath, allData, batchSize, pdfOptions, extraTemplateData = {}) {
+    return addPageNumbers(
+      await this._generateBatchedPDFRaw(templatePath, allData, batchSize, pdfOptions, extraTemplateData),
+    );
+  }
+
+  async _generateBatchedPDFRaw(
     templatePath,
     allData,
     batchSize,
@@ -459,7 +467,7 @@ class BaseReportController {
         // Re-run remaining batches through Chromium by recursing
         // (rare edge case — jsreport crashed mid-run)
         const remaining = batches.slice(i).flatMap((b) => b);
-        const fallback = await this.generateBatchedPDF(
+        const fallback = await this._generateBatchedPDFRaw(
           templatePath,
           remaining,
           batches[0].length,
