@@ -273,31 +273,44 @@
 
   // ── Load banks ─────────────────────────────────────────────────
   async function loadBanks() {
+    let result;
     try {
       const token = localStorage.getItem('token');
       const response = await auth.fetchWithAuth(`${API_BASE}/filter-options`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
-      if (response.ok) {
-        const result = await response.json();
-        if (result.success && result.data.bank) {
-          bankNameSelect.innerHTML = '<option value="">Select Bank</option>';
-          result.data.bank.forEach(bank => {
-            const option = document.createElement('option');
-            option.value = bank.Bankcode;
-            option.textContent = bank.Bankcode + ' - ' + (bank.branchname || bank.bankbranch);
-            bankNameSelect.appendChild(option);
-          });
-        }
-        if (result.success && result.data.locations) {
-          result.data.locations.forEach(location => {
-            const option = document.createElement('option');
-            option.value = location.location_code;
-            option.textContent = location.location_name || location.location_code;
-            locationFilter.appendChild(option);
-          });
-        }
-      }
+      if (!response.ok) { console.error('Filter options request failed:', response.status); return; }
+      result = await response.json();
+    } catch (e) { console.error('Error loading filter options:', e); return; }
+    if (!result || !result.success || !result.data) return;
+
+    // Locations first, on their own: a problem with the bank list must not
+    // leave the location list empty. The element is looked up again here
+    // because the dropdown may have been rebuilt while the request ran.
+    try {
+      const locSelect = document.getElementById("locationFilter") || locationFilter;
+      const locations = Array.isArray(result.data.locations) ? result.data.locations : [];
+      locSelect.innerHTML = '<option value="">All Locations</option>';
+      locations.forEach(location => {
+        if (!location || location.location_code == null) return;
+        const option = document.createElement('option');
+        option.value = String(location.location_code);
+        option.textContent = String(location.location_name || location.location_code);
+        locSelect.appendChild(option);
+      });
+    } catch (e) { console.error('Error loading locations:', e); }
+
+    try {
+      const bankSelect = document.getElementById("bankName") || bankNameSelect;
+      const banks = Array.isArray(result.data.bank) ? result.data.bank : [];
+      bankSelect.innerHTML = '<option value="">Select Bank</option>';
+      banks.forEach(bank => {
+        if (!bank || bank.Bankcode == null || String(bank.Bankcode).trim() === '') return;
+        const option = document.createElement('option');
+        option.value = String(bank.Bankcode);
+        option.textContent = bank.Bankcode + ' - ' + (bank.branchname || bank.bankbranch || '');
+        bankSelect.appendChild(option);
+      });
     } catch (e) { console.error('Error loading banks:', e); }
   }
 
