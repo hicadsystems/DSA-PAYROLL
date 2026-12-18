@@ -39,16 +39,16 @@ router.get('/total-personnels', verifyToken, async (req, res) => {
 
     const query = `
       SELECT COUNT(*) AS totalPersonnels FROM hr_employees
-      WHERE (exittype IS NULL OR exittype = '')
-        AND (
-          DateLeft IS NULL
-          OR DateLeft = ''
-          OR STR_TO_DATE(DateLeft, '%Y%m%d') > CURDATE()
-        )
+      WHERE (
+        -- same rule as Current Personnel: a future exit date keeps the person
+        -- current whatever the exit type; no exit date and no exit type is current
+        REPLACE(COALESCE(DateLeft, ''), '-', '') > DATE_FORMAT(CURDATE(), '%Y%m%d')
+        OR (REPLACE(COALESCE(DateLeft, ''), '-', '') = '' AND (exittype IS NULL OR exittype = ''))
+      )
         AND payrollclass = ?
     `;
 
-    const [result] = await pool.execute(query, [payrollClass]);
+    const [result] = await pool.query(query, [payrollClass]);
 
     res.json({
       success: true,

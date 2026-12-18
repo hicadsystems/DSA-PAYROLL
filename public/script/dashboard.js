@@ -1707,6 +1707,17 @@ async function updateDashboardStats() {
 // Call updateDashboardStats on page load
 document.addEventListener("DOMContentLoaded", function () {
   updateDashboardStats();
+  // refresh the counts each time the dashboard cards come back into view
+  // (after working in a section, changing payroll class or editing personnel)
+  const card = document.getElementById("active-personnel");
+  if (card && "IntersectionObserver" in window) {
+    let wasVisible = true;
+    new IntersectionObserver((entries) => {
+      const visible = entries.some((e) => e.isIntersecting);
+      if (visible && !wasVisible) updateDashboardStats();
+      wasVisible = visible;
+    }).observe(card);
+  }
 });
 
 // Get current payroll period from database
