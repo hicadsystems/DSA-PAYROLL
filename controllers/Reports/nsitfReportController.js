@@ -176,7 +176,7 @@ class NSITFReportController extends BaseReportController {
 
       if (isSummary) {
         const columns = [
-          { header: "S/N", key: "sn", width: 8, align: "center" },
+          { header: "S/N", key: "sn", width: 5, align: "center" },
           { header: "PFA Code", key: "pfa_code", width: 15 },
           { header: "PFA Name", key: "pfa_name", width: 35 },
           {
@@ -288,7 +288,7 @@ class NSITFReportController extends BaseReportController {
         const periodStr = `${this.getMonthName(period.month)} ${period.year}`;
 
         const columns = [
-          { header: "S/N", key: "sn", width: 8, align: "center" },
+          { header: "S/N", key: "sn", width: 5, align: "center" },
           { header: "Svc No.", key: "employee_id", width: 15 },
           { header: "Rank", key: "Title", width: 12 },
           { header: "Full Name", key: "full_name", width: 35 },

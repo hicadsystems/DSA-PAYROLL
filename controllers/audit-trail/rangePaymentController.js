@@ -397,7 +397,7 @@ class RangePaymentController extends BaseReportController {
 
   _addDetailedSheetsToWorkbookInRange(workbook, exporter, data, className, period, sheetNameTracker = {}, amountRange) {
     const columns = [
-      { header: 'S/N', key: 'sn', width: 8, align: 'center' },
+      { header: 'S/N', key: 'sn', width: 5, align: 'center' },
       { header: 'Svc No.', key: 'empl_id', width: 15 },
       { header: 'Full Name', key: 'fullname', width: 35 },
       { header: 'Rank', key: 'rank', width: 25 },

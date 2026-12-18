@@ -49,6 +49,7 @@
   var busy = false;
   var lastFocus = null;
   var hiddenNodes = [];
+  var dialogWatch = null;
   var unlockCount = 0;
 
   // ── storage helpers ───────────────────────────────────────────────────────
@@ -222,11 +223,13 @@
       "html.session-locked body>*:not(#session-lock){visibility:hidden!important}" +
       "html.session-locked,html.session-locked body{overflow:hidden!important;opacity:1!important}" +
       "#session-lock{position:fixed;inset:0;z-index:2147483000;display:none;align-items:center;justify-content:center;" +
+      "width:auto;height:auto;max-width:none;max-height:none;margin:0;border:0;color:inherit;" +
       "padding:16px;overflow-y:auto;visibility:visible!important;opacity:1!important;" +
       "background:radial-gradient(60rem 40rem at 10% 0%,color-mix(in srgb,var(--sl-primary) 35%,transparent),transparent)," +
       "radial-gradient(40rem 30rem at 100% 100%,color-mix(in srgb,var(--sl-primary) 25%,transparent),transparent),rgba(15,23,42,.92);" +
       "-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);font-family:inherit}" +
       "html.session-locked #session-lock{display:flex}" +
+      "#session-lock::backdrop{background:transparent}" +
       "#session-lock .sl-card{width:100%;max-width:24rem;background:#fff;color:#111827;border-radius:1rem;padding:1.5rem;" +
       "box-shadow:0 25px 50px -12px rgba(0,0,0,.45)}" +
       "#session-lock .sl-avatar{position:relative;width:5rem;height:5rem;margin:0 auto;border-radius:9999px;display:flex;align-items:center;" +
@@ -267,8 +270,12 @@
 
   function build() {
     injectStyle();
-    var root = document.createElement("div");
+    // A modal <dialog>: it goes in the browser's top layer, above any dialog a
+    // section has open with showModal(). A plain overlay would be made inert by
+    // such a dialog, and the password field could not be typed in.
+    var root = document.createElement(typeof HTMLDialogElement === "function" ? "dialog" : "div");
     root.id = "session-lock";
+    root.addEventListener("cancel", function (e) { e.preventDefault(); }); // Escape must not close it
     root.setAttribute("role", "dialog");
     root.setAttribute("aria-modal", "true");
     root.setAttribute("aria-labelledby", "sl-title");
@@ -332,7 +339,23 @@
     ui.pass.select();
   }
 
+  // Opens the lock as the topmost modal dialog (again, if a section opened its
+  // own dialog after it).
+  function raise() {
+    var root = ui && ui.root;
+    if (!root || typeof root.showModal !== "function" || !locked) return;
+    try {
+      if (root.open) root.close();
+      root.showModal();
+    } catch (_) { /* not connected yet */ }
+  }
+  function lower() {
+    var root = ui && ui.root;
+    if (root && root.open && typeof root.close === "function") root.close();
+  }
+
   function setInert(on) {
+    if (on && hiddenNodes.length) return; // already hidden: keep the list to restore
     if (on) {
       hiddenNodes = Array.prototype.filter.call(document.body.children, function (n) {
         return n.id !== "session-lock" && !n.inert && n.tagName !== "SCRIPT" && n.tagName !== "STYLE";
@@ -356,11 +379,23 @@
     ui.submit.disabled = false;
     clearError();
     setInert(true);
+    raise();
+    if (!dialogWatch && window.MutationObserver) {
+      dialogWatch = new MutationObserver(function (list) {
+        if (!locked) return;
+        for (var i = 0; i < list.length; i++) {
+          var t = list[i].target;
+          if (t !== ui.root && t.tagName === "DIALOG" && t.open) { raise(); ui.pass.focus(); return; }
+        }
+      });
+      dialogWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
+    }
     setTimeout(function () { if (locked) ui.pass.focus(); }, 50);
   }
 
   function hide() {
     document.documentElement.classList.remove("session-locked");
+    lower();
     setInert(false);
     if (lastFocus && document.contains(lastFocus) && lastFocus.focus) {
       try { lastFocus.focus({ preventScroll: true }); } catch (_) { /* gone */ }

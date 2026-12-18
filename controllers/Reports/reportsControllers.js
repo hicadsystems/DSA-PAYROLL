@@ -1340,7 +1340,7 @@ class ReportController extends BaseReportController {
   ) {
     // Removed Bank Code and Branch columns since they're in the frozen header
     const columns = [
-      { header: "S/N", key: "sn", width: 8, align: "center" },
+      { header: "S/N", key: "sn", width: 5, align: "center" },
       { header: "Svc No.", key: "empl_id", width: 15 },
       { header: "Full Name", key: "fullname", width: 35 },
       { header: "Rank", key: "rank", width: 25 },
@@ -1793,7 +1793,7 @@ class ReportController extends BaseReportController {
         // SUMMARY MODE - Single sheet with all payment types
 
         const columns = [
-          { header: "S/N", key: "sn", width: 8, align: "center" },
+          { header: "S/N", key: "sn", width: 5, align: "center" },
           { header: "Payment Code", key: "payment_code", width: 15 },
           { header: "Description", key: "payment_description", width: 35 },
           { header: "Category", key: "category", width: 20 },
@@ -1928,7 +1928,7 @@ class ReportController extends BaseReportController {
         });
 
         const columns = [
-          { header: "S/N", key: "sn", width: 8, align: "center" },
+          { header: "S/N", key: "sn", width: 5, align: "center" },
           { header: "Svc No.", key: "his_empno", width: 15 },
           { header: "Full Name", key: "fullname", width: 35 },
           { header: "Rank", key: "rank", width: 25 },
@@ -2413,7 +2413,7 @@ class ReportController extends BaseReportController {
       const period = `${filters.month}, ${filters.year}`;
 
       const columns = [
-        { header: "S/N", key: "sn", width: 8, align: "center" },
+        { header: "S/N", key: "sn", width: 5, align: "center" },
         { header: "Svc No.", key: "employee_id", width: 15 },
         { header: "Rank", key: "Title", width: 10 },
         { header: "Full Name", key: "fullname", width: 35 },
@@ -2956,7 +2956,7 @@ class ReportController extends BaseReportController {
       if (isSummary) {
         // SUMMARY REPORT
         const columns = [
-          { header: "S/N", key: "sn", width: 8, align: "center" },
+          { header: "S/N", key: "sn", width: 5, align: "center" },
           { header: "Bank", key: "Bankcode", width: 25 },
           { header: "Branch", key: "bankbranch", width: 25 },
           { header: "Payment Code", key: "payment_code", width: 15 },
@@ -3010,7 +3010,7 @@ class ReportController extends BaseReportController {
       } else {
         // DETAILED REPORT
         const columns = [
-          { header: "S/N", key: "sn", width: 8, align: "center" },
+          { header: "S/N", key: "sn", width: 5, align: "center" },
           { header: "Bank", key: "Bankcode", width: 25 },
           { header: "Branch", key: "bankbranch", width: 25 },
           { header: "Svc No.", key: "his_empno", width: 15 },

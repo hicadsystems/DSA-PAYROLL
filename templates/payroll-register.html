@@ -198,6 +198,11 @@
           pointer-events: none;
         }
       }
+    
+      /* S/N column: numbered by a CSS counter, one count per table */
+      table { counter-reset: sn; }
+      td.sn::before { counter-increment: sn; content: counter(sn); }
+      th.sn, td.sn { width: 1%; white-space: nowrap; text-align: center; padding-left: 1px !important; padding-right: 1px !important; }
     </style>
   </head>
   <body
@@ -236,7 +241,7 @@
           <!-- Location Header -->
           <tr>
             <th
-              colspan="{{#if ../isSummary}}7{{else}}{{#if ../includeElements}}11{{else}}10{{/if}}{{/if}}"
+              colspan="{{#if ../isSummary}}7{{else}}{{#if ../includeElements}}12{{else}}11{{/if}}{{/if}}"
               class="location-header"
             >
               {{locationName}}
@@ -253,6 +258,7 @@
             <th class="amount">Tax</th>
             <th class="amount">Net Pay</th>
             {{else}}
+            <th class="sn">S/N</th>
             <th>Svc No</th>
             <th>Name</th>
             <th style="width: 10%">Rank</th>
@@ -281,6 +287,7 @@
             <td class="amount">₦{{formatCurrency tax}}</td>
             <td class="amount">₦{{formatCurrency net_pay}}</td>
             {{else}}
+            <td class="sn"></td>
             <td style="white-space: nowrap">{{empl_id}}</td>
             <td style="white-space: nowrap">{{fullname}}</td>
             <td>{{rank}}</td>
@@ -331,7 +338,7 @@
               <strong>₦{{formatCurrency locationTotals.net_pay}}</strong>
             </td>
             {{else}}
-            <td colspan="{{#if ../includeElements}}4{{else}}3{{/if}}">
+            <td colspan="{{#if ../includeElements}}5{{else}}4{{/if}}">
               <strong>Location Total:</strong>
             </td>
             <td class="amount">
@@ -386,7 +393,7 @@
             <strong>₦{{formatCurrency grandTotals.net_pay}}</strong>
           </td>
           {{else}}
-          <td colspan="{{#if includeElements}}4{{else}}3{{/if}}">
+          <td colspan="{{#if includeElements}}5{{else}}4{{/if}}">
             <strong>GRAND TOTALS:</strong>
           </td>
           <td class="amount">

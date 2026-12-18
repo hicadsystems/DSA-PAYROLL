@@ -222,6 +222,11 @@
           pointer-events: none;
         }
       }
+    
+      /* S/N column: numbered by a CSS counter, one count per table */
+      table { counter-reset: sn; }
+      td.sn::before { counter-increment: sn; content: counter(sn); }
+      th.sn, td.sn { width: 1%; white-space: nowrap; text-align: center; padding-left: 1px !important; padding-right: 1px !important; }
     </style>
   </head>
   <body>
@@ -256,13 +261,13 @@
         <thead>
           <!-- Loan Type Header -->
           <tr class="loan-type-header">
-            <td colspan="6">
+            <td colspan="7">
               <strong>{{this.loan_type}} - {{this.loan_description}}</strong> |
               <span><strong>({{this.totals.count}} Active Loans)</strong></span>
             </td>
           </tr>
           <tr>
-            <th style="width: 12%">SVC.No</th>
+            <th class="sn">S/N</th><th style="width: 12%">SVC.No</th>
             <th>Rank</th>
             <th style="white-space: nowrap">Full Name</th>
             <th class="text-right">Loan Amount</th>
@@ -273,7 +278,7 @@
         <tbody>
           {{#each this.loans}}
           <tr>
-            <td style="white-space: nowrap">{{this.employee_id}}</td>
+            <td class="sn"></td><td style="white-space: nowrap">{{this.employee_id}}</td>
             <td>{{this.Title}} {{this.title}}</td>
             <td>{{this.fullname}}</td>
             <td class="currency">₦{{formatCurrency this.original_loan}}</td>
@@ -286,7 +291,7 @@
 
           <!-- Subtotal Row -->
           <tr class="subtotal-row">
-            <td colspan="3">
+            <td colspan="4">
               <strong>{{this.loan_description}}</strong> TOTAL
             </td>
             <td class="currency">

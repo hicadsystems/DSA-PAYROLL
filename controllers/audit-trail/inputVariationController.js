@@ -89,7 +89,7 @@ class PayPeriodReportController extends BaseReportController {
       const exporter = new GenericExcelExporter();
 
       const columns = [
-        { header: "S/N", key: "sn", width: 8, align: "center" },
+        { header: "S/N", key: "sn", width: 5, align: "center" },
         { header: "Pay Period", key: "pay_period", width: 12, align: "center" },
         { header: "Svc No.", key: "employee_id", width: 15 },
         { header: "Rank", key: "title_code", width: 10 },

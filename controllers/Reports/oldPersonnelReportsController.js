@@ -99,7 +99,7 @@ class OldPersonnelReportController extends BaseReportController {
 
       // Columns for old employees
       const columns = [
-        { header: "S/N", key: "sn", width: 8, align: "center" },
+        { header: "S/N", key: "sn", width: 5, align: "center" },
         { header: "Svc No.", key: "employee_id", width: 15 },
         { header: "Rank", key: "title_code", width: 10 },
         { header: "Full Name", key: "full_name", width: 35 },

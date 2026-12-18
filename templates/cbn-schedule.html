@@ -97,6 +97,26 @@
         justify-content: space-between;
         margin: 14px 0 12px;
       }
+      .addr-row .addr-logo {
+        flex: 0 0 auto;
+        align-self: center;
+        text-align: center;
+      }
+      .addr-row .addr-logo img {
+        height: 24mm;
+        width: auto;
+        max-width: 40mm;
+        object-fit: contain;
+      }
+      .addr-row .to,
+      .addr-row .ref {
+        flex: 1 1 0;
+      }
+      .addr-row .ref {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+      }
       .addr-row .to div {
         line-height: 1.6;
         font-weight: bold;
@@ -251,6 +271,7 @@
 
     <div class="addr-row">
       <div class="to">{{#each cbnBranchLines}}<div>{{this}}</div>{{/each}}</div>
+      {{#if @root.logoDataUrl}}<div class="addr-logo"><img src="{{{@root.logoDataUrl}}}" alt="" /></div>{{/if}}
       <div class="ref" style="align-self: flex-end">
         <div>Date: <span class="blank"></span></div>
       </div>
@@ -328,6 +349,7 @@
     <!-- ================= E-PAYMENT SCHEDULE (Navy, DIA) ================= -->
     <div class="addr-row">
       <div class="to">{{#each cbnBranchLines}}<div>{{this}}</div>{{/each}}</div>
+      {{#if @root.logoDataUrl}}<div class="addr-logo"><img src="{{{@root.logoDataUrl}}}" alt="" /></div>{{/if}}
       <div class="ref">
         <div>Reference Number: <span class="blank" style="min-width: 40mm"></span></div>
         <div>Code: <span class="blank" style="min-width: 40mm"></span></div>
