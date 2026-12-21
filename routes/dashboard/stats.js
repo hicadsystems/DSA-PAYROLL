@@ -121,6 +121,21 @@ router.get('/nominal-processed', verifyToken, async (req, res) => {
 
     const { sun, ord, mth, pmth } = bt05Rows[0];
 
+    // Staff calculated for the current month: the same figure the calculation
+    // screen shows as "Employees Processed". Counted straight from the
+    // calculation's own results, so it is right however the month was run.
+    const [calcRows] = await pool.query(
+      `SELECT COUNT(DISTINCT his_empno) AS n FROM ${currentClass}.py_mastercum WHERE his_type = ?`,
+      [mth]
+    );
+    const calculated = Number(calcRows[0] && calcRows[0].n) || 0;
+    if (calculated > 0) {
+      return res.json({
+        success: true,
+        data: { nominalProcessed: calculated, period: 'current', year: ord, month: mth }
+      });
+    }
+
     // sun = 888 → use current month (mth), else use previous month (pmth)
     const useCurrentMonth = sun >= 888;
     const targetYear = ord;
