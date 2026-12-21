@@ -242,7 +242,6 @@
       table.list tfoot { display: table-footer-group; }
       table.list tr.grand-total { break-before: avoid; page-break-before: avoid; }
       table.list tr.grand-total td { font-weight: bold; }
-      table.list tr.grand-total td:first-child { text-align: right; padding-right: 8px; }
       {{#if pdfLandscape}}
       /* Landscape: same two-by-two layout as portrait, made compact so the
          section is short enough for Chrome to repeat it on every page */
@@ -379,7 +378,9 @@
         </tr>
         {{/each}}
         <tr class="grand-total">
-          <td colspan="5">GRAND TOTAL</td>
+          <td></td>
+          <td>TOTAL</td>
+          <td colspan="3"></td>
           <td class="r nw">{{letterTotal}}</td>
           <td></td>
         </tr>
