@@ -103,9 +103,9 @@
         text-align: center;
       }
       .addr-row .addr-logo img {
-        height: 24mm;
+        height: 34mm;
         width: auto;
-        max-width: 40mm;
+        max-width: 60mm;
         object-fit: contain;
       }
       .addr-row .to,
@@ -219,6 +219,48 @@
       }
       .signs .f { line-height: 2.4; }
       .signs .f .blank { min-width: 50mm; }
+      /* ── DSA letter: beneficiary list and signature/thumb print blocks ── */
+      table.list {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 6px 0 4px;
+        font-size: 8pt;
+      }
+      table.list th,
+      table.list td {
+        border: 1px solid #1a1a1a;
+        padding: 2px 4px;
+        vertical-align: middle;
+      }
+      table.list th {
+        font-weight: 600;
+        text-align: center;
+        color: {{theme}};
+      }
+      table.list td.nw { white-space: nowrap; }
+      .sign {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        column-gap: 12mm;
+        page-break-inside: avoid;
+      }
+      .sign .block {
+        display: grid;
+        grid-template-columns: 1fr 30mm;
+        column-gap: 4mm;
+        margin-bottom: 8px;
+      }
+      .sign .block .head {
+        font-weight: bold;
+        color: {{theme}};
+        border-bottom: 1px solid {{theme}};
+        padding-bottom: 3px;
+        margin-bottom: 2px;
+      }
+      .sign .block .f { line-height: 2.1; white-space: nowrap; }
+      .sign .block .f b { text-transform: uppercase; }
+      .sign .thumb { text-align: center; font-size: 8pt; align-self: end; }
+      .sign .thumb .box { border: 1px solid #1a1a1a; height: 15mm; margin-bottom: 1px; }
       .cbn-box {
         border: 1px solid {{theme}};
         padding: 6px 10px;
@@ -243,6 +285,17 @@
     </style>
   </head>
   <body>
+{{#*inline "signBlock"}}
+        <div class="block">
+          <div>
+            <div class="head">{{title}}</div>
+            <div class="f">Name: {{#if name}}<b>{{name}}</b>{{else}}<span class="blank"></span>{{/if}}</div>
+            <div class="f">Signature: <span class="blank"></span></div>
+            <div class="f">Date: <span class="blank"></span></div>
+          </div>
+          <div class="thumb"><div class="box"></div>Thumb Print</div>
+        </div>
+{{/inline}}
     <!-- ================= LETTERHEAD ================= -->
     <div class="header-wrapper">
       <div class="className">{{className}}{{#if locationName}} | <strong>{{locationName}}</strong>{{/if}}</div>
@@ -279,69 +332,43 @@
 
     <p class="para">{{letterParagraph}}</p>
 
-    <table class="summary">
+    <table class="list">
       <thead>
         <tr>
-          <th class="c" style="width: 9%">Serial</th>
-          <th style="width: 28%">Bank</th>
-          <th class="c" style="width: 14%">No. of Beneficiary</th>
-          <th class="r amount" style="width: 20%">Amount</th>
-          <th>Purpose</th>
+          <th style="width: 5%">S/N</th>
+          <th style="width: 15%">BANK</th>
+          <th style="width: 7%">BANK CODE</th>
+          <th>BENEFICIARY NAME/INITIALS</th>
+          <th style="width: 13%">ACCOUNT NUMBER</th>
+          <th style="width: 12%">AMOUNT (&#8358;)</th>
+          <th style="width: 24%">DESCRIPTION</th>
         </tr>
       </thead>
       <tbody>
-        <tr class="letters">{{#each letters}}<td>({{this}})</td>{{/each}}</tr>
-        {{#each banks}}
+        {{#each letterList}}
         <tr>
-          <td class="c">{{sn}}</td>
+          <td class="r">{{sn}}</td>
           <td>{{bank}}</td>
-          <td class="c">{{items}}</td>
-          <td class="r amount">&#8358;{{amount}}</td>
-          <td>{{purpose}}</td>
+          <td class="c">{{code}}</td>
+          <td>{{name}}</td>
+          <td class="nw">{{account}}</td>
+          <td class="r nw">{{amount}}</td>
+          <td class="nw">{{description}}</td>
         </tr>
         {{/each}}
-        <tr class="total">
-          <td></td>
-          <td>Total</td>
-          <td class="c">{{totalItems}}</td>
-          <td class="r amount">&#8358;{{totalAmount}}</td>
-          <td>{{debitNarrationTitle}}</td>
-        </tr>
       </tbody>
     </table>
 
     <div class="due">ALL DUE PROCESS COMPLIED WITH</div>
 
-    <div class="signs">
+    <div class="sign">
       <div>
-        <div class="head">Authorised Signatory</div>
-        <div class="f">Name: <span class="blank"></span></div>
-        <div class="f">Signature: <span class="blank" style="min-width: 30mm"></span> Thumb Print</div>
-        <div class="f">Date: <span class="blank"></span></div>
-        <div class="f">GSM No: <span class="blank"></span></div>
+        {{> signBlock title="Authorized Signatory:" name=signatories.[0]}}
+        {{> signBlock title="Authorized Signatory:" name=signatories.[1]}}
       </div>
       <div>
-        <div class="head">Submitted for Confirmation by</div>
-        <div class="f">Name: <span class="blank"></span></div>
-        <div class="f">Signature: <span class="blank" style="min-width: 30mm"></span> Thumb Print</div>
-        <div class="f">Date: <span class="blank"></span></div>
-        <div class="f">GSM No: <span class="blank"></span></div>
-      </div>
-    </div>
-    <div class="signs" style="margin-top: 10px">
-      <div>
-        <div class="head">Authorised Signatory</div>
-        <div class="f">Name: <span class="blank"></span></div>
-        <div class="f">Signature: <span class="blank" style="min-width: 30mm"></span> Thumb Print</div>
-        <div class="f">Date: <span class="blank"></span></div>
-        <div class="f">GSM No: <span class="blank"></span></div>
-      </div>
-      <div>
-        <div class="head">Confirmed Before Me</div>
-        <div class="f">Name: <span class="blank"></span></div>
-        <div class="f">Signature: <span class="blank" style="min-width: 30mm"></span> Thumb Print</div>
-        <div class="f">Date: <span class="blank"></span></div>
-        <div class="f">GSM No: <span class="blank"></span></div>
+        {{> signBlock title="Submitted for Confirmation by" name=submittedBy}}
+        {{> signBlock title="Confirmed Before Me:" name=confirmedBy}}
       </div>
     </div>
 
@@ -430,6 +457,7 @@
     </div>
     {{/if}}
 
+    {{#unless isLetter}}
     <!-- ================= BENEFICIARY LIST ================= -->
     <div class="page-break"></div>
     <div class="header-wrapper">
@@ -499,6 +527,8 @@
         {{/if}}
       </tbody>
     </table>
+
+    {{/unless}}
 
     <div class="footer">{{agencyName}} &middot; CBN E-Payment Schedule &middot; {{period}}</div>
   </body>

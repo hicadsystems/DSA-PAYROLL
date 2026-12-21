@@ -620,33 +620,6 @@ async function sendPdf(controller, rows, filters, req, res) {
   const profile = await companySettings.getProfile();
 
   const isLetter = cbnConfig.letterStyle === "letter";
-  if (isLetter) {
-    const names = letterNames(filters);
-    const description = letterDescription(filters);
-    const pdf = await controller.generatePDFWithFallback(
-      path.join(__dirname, "../../templates/cbn-letter.html"),
-      {
-        agencyName: profile.name.toUpperCase(),
-        logoDataUrl: profile.logo || "",
-        cbnBranchLines: cbnConfig.cbnBranchLines || [],
-        period: titleCase(period),
-        accountLabel: cbnConfig.accountLabel || "Account",
-        cbnAccountNumber: str(cbnConfig.cbnAccountNumber),
-        amountWordsTitle: titleCase(amountInWords(total, { only: false })),
-        totalAmount: money(total),
-        details: rows.map((r, i) => ({
-          sn: i + 1, bank: r.bank, code: r.code, name: r.name, account: r.account,
-          amount: plainAmount(r.amount), description,
-        })),
-        signatories: names.signatories,
-        submittedBy: names.submittedBy,
-        confirmedBy: names.confirmedBy,
-      },
-      { format: "A4", landscape: false, marginTop: "8mm", marginBottom: "10mm", marginLeft: "8mm", marginRight: "8mm" },
-    );
-    exportFilename.setDownloadHeaders(res, await fileName(req, filters, "pdf"));
-    return res.send(pdf);
-  }
   const isMultiClass = filters.allClasses === "true" || filters.allClasses === true;
   let className = "";
   try {
@@ -698,6 +671,16 @@ async function sendPdf(controller, rows, filters, req, res) {
     addDebitLine: !!cbnConfig.addDebitLine,
     debitNarration: cbnConfig.debitNarration,
   };
+  if (isLetter) {
+    // DSA letter: the beneficiaries are listed in the letter itself, with the
+    // signature and thumb print blocks under them (names typed at print).
+    const description = letterDescription(filters);
+    templateData.letterList = rows.map((r, i) => ({
+      sn: i + 1, bank: r.bank, code: r.code, name: r.name, account: r.account,
+      amount: plainAmount(r.amount), description,
+    }));
+    Object.assign(templateData, letterNames(filters));
+  }
 
   const pdfBuffer = await controller.generatePDFWithFallback(
     path.join(__dirname, "../../templates/cbn-schedule.html"),
