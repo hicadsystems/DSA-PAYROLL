@@ -8,7 +8,7 @@
          tables with theme-coloured headings. -->
     <style>
       @page {
-        size: A4;
+        size: A4{{#if pdfLandscape}} landscape{{/if}};
         margin: 5mm;
         background-color: #f8fbff;
       }
@@ -240,6 +240,17 @@
       table.list td.nw { white-space: nowrap; }
       table.list td.desc { font-size: 7.5pt; white-space: nowrap; }
       table.list tfoot { display: table-footer-group; }
+      {{#if pdfLandscape}}
+      /* Landscape: the four blocks side by side in one row, so the section is
+         short enough for Chrome to repeat it at the foot of every page */
+      table.list .sign { grid-template-columns: repeat(4, 1fr); column-gap: 6mm; }
+      table.list .sign > div { display: contents; }
+      table.list .sign .block { grid-template-columns: 1fr 24mm; column-gap: 3mm; margin-bottom: 0; }
+      table.list .sign .block .f { line-height: 1.8; }
+      table.list .sign .block .f .blank { min-width: 30mm; }
+      table.list .sign .thumb .box { height: 13mm; }
+      table.list tfoot td.sign-cell .due { margin: 4px 0 4px; }
+      {{/if}}
       table.list tfoot td.sign-cell {
         border: none;
         padding: 10px 0 0;

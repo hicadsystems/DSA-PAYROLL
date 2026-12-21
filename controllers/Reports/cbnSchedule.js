@@ -543,6 +543,7 @@ async function sendPdf(controller, rows, filters, req, res) {
     producedDate: now.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
     producedTime: now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
     theme: str(cbnConfig.theme) || "#000000",
+    pdfLandscape: !!cbnConfig.pdfLandscape,
     isLetter,
     letterParagraph: isLetter ? letterParagraph(total) : "",
     debitNarrationTitle: cbnConfig.debitNarration || "",
@@ -594,7 +595,7 @@ async function sendPdf(controller, rows, filters, req, res) {
     templateData,
     {
       format: "A4",
-      landscape: false,
+      landscape: !!cbnConfig.pdfLandscape,
       marginTop: "5mm",
       marginBottom: "5mm",
       marginLeft: "5mm",
