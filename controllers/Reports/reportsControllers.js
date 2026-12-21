@@ -57,6 +57,8 @@ class ReportController extends BaseReportController {
         : {}),
       filters: {
         Bank: filters.bankName,
+        Location: filters.locationName || filters.location,
+        Payment: filters.paymentTypeName || filters.paymentType,
         Type: isSummary ? "Summary" : "Detailed",
       },
       period: {

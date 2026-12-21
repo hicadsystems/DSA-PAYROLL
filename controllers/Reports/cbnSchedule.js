@@ -163,7 +163,11 @@ function fileName(req, filters, ext) {
   return exportFilename.forRequest(req, {
     report: "cbn_schedule",
     ...(isMultiClass ? { payrollClass: filters.specificClass || "All Classes" } : {}),
-    filters: { Bank: filters.bankName },
+    filters: {
+      Bank: filters.bankName,
+      Location: filters.locationName || filters.location,
+      Payment: filters.paymentTypeName || filters.paymentType,
+    },
     period: { year: filters.year, month: filters.month },
     ext,
   });
