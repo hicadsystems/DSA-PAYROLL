@@ -8,6 +8,8 @@ module.exports = {
   // Cover page layout: "schedule" = E-Payment Schedule (as DIA sends it),
   // "letter" = letter to the Branch Controller with the total in words (DSA)
   letterStyle: "letter",
+  // PDF page orientation (the CBN letter prints landscape)
+  pdfLandscape: true,
   // "... debit our Operations Account number ..." in the letter
   accountLabel: "Operations Account",
   // Upload sheet styled like the DSA sample, plus the cover letter as a second sheet
