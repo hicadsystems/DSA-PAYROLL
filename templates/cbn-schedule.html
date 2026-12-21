@@ -240,16 +240,20 @@
       table.list td.nw { white-space: nowrap; }
       table.list td.desc { font-size: 7.5pt; white-space: nowrap; }
       table.list tfoot { display: table-footer-group; }
+      table.list tr.grand-total { break-before: avoid; page-break-before: avoid; }
+      table.list tr.grand-total td { font-weight: bold; }
+      table.list tr.grand-total td:first-child { text-align: right; padding-right: 8px; }
       {{#if pdfLandscape}}
-      /* Landscape: the four blocks side by side in one row, so the section is
-         short enough for Chrome to repeat it at the foot of every page */
-      table.list .sign { grid-template-columns: repeat(4, 1fr); column-gap: 6mm; }
-      table.list .sign > div { display: contents; }
-      table.list .sign .block { grid-template-columns: 1fr 24mm; column-gap: 3mm; margin-bottom: 0; }
-      table.list .sign .block .f { line-height: 1.8; }
-      table.list .sign .block .f .blank { min-width: 30mm; }
-      table.list .sign .thumb .box { height: 13mm; }
-      table.list tfoot td.sign-cell .due { margin: 4px 0 4px; }
+      /* Landscape: same two-by-two layout as portrait, made compact so the
+         section is short enough for Chrome to repeat it on every page */
+      table.list tfoot td.sign-cell { padding-top: 4px; font-size: 8.5pt; }
+      table.list tfoot td.sign-cell .due { margin: 0 0 2px; }
+      table.list .sign { column-gap: 20mm; }
+      table.list .sign .block { grid-template-columns: 1fr 26mm; margin-bottom: 3px; }
+      table.list .sign .block .head { padding-bottom: 1px; margin-bottom: 0; }
+      table.list .sign .block .f { line-height: 1.45; }
+      table.list .sign .thumb { font-size: 7pt; }
+      table.list .sign .thumb .box { height: 10mm; }
       {{/if}}
       table.list tfoot td.sign-cell {
         border: none;
@@ -374,6 +378,11 @@
           <td class="desc">{{description}}</td>
         </tr>
         {{/each}}
+        <tr class="grand-total">
+          <td colspan="5">GRAND TOTAL</td>
+          <td class="r nw">{{letterTotal}}</td>
+          <td></td>
+        </tr>
       </tbody>
       <!-- In the table footer so it repeats at the bottom of every page -->
       <tfoot>

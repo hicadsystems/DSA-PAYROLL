@@ -587,6 +587,7 @@ async function sendPdf(controller, rows, filters, req, res) {
       sn: i + 1, bank: r.bank, code: r.code, name: r.name, account: r.account,
       amount: plainAmount(r.amount), description,
     }));
+    templateData.letterTotal = plainAmount(total);
     Object.assign(templateData, letterNames(filters));
   }
 
