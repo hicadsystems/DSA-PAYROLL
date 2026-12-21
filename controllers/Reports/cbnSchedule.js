@@ -346,6 +346,135 @@ function addUploadSheet(workbook, rows, valueDate) {
   }
 }
 
+// ── DSA letter layout (letterStyle "letter") ──────────────────────────────
+// One letter to the Branch Controller with every beneficiary listed under it
+// and the signatory blocks at the end, the same in the PDF
+// (templates/cbn-letter.html) and the Excel sheet below. Signatory names are
+// typed on the Payments by Bank screen at each print; blank names print a line.
+const plainAmount = (n) => round2(n).toFixed(2); // 2500000.00, as CBN's list shows it
+
+function letterNames(filters) {
+  return {
+    signatories: [str(filters.signatory1), str(filters.signatory2)],
+    submittedBy: str(filters.submittedBy),
+    confirmedBy: str(filters.confirmedBy),
+  };
+}
+
+function letterDescription(filters) {
+  return `${cbnConfig.purpose} ${periodText(filters)}`.trim().toUpperCase();
+}
+
+function addDsaLetterSheet(workbook, rows, filters, profile) {
+  const ws = workbook.addWorksheet("CBN Letter", {
+    pageSetup: {
+      paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
+    },
+    views: [{ showGridLines: false }],
+  });
+  // A..G: the list; H: room for the right-hand thumb print boxes
+  const widths = [6, 18, 10, 30, 16, 15, 44, 16];
+  widths.forEach((w, i) => (ws.getColumn(i + 1).width = w));
+  const FONT = { name: "Calibri", size: 11 };
+  const cell = (r, c, value, font = {}, align) => {
+    const x = ws.getCell(r, c);
+    x.value = value;
+    x.font = { ...FONT, ...font };
+    if (align) x.alignment = align;
+    return x;
+  };
+  const total = round2(rows.reduce((s, r) => s + r.amount, 0));
+  const names = letterNames(filters);
+  const description = letterDescription(filters);
+  const acct = str(cbnConfig.cbnAccountNumber);
+
+  let r = 1;
+  ws.mergeCells(r, 1, r, 7);
+  cell(r, 1, "RESTRICTED", { size: 9 }, { horizontal: "center" });
+  r += 2;
+  ws.mergeCells(r, 1, r, 7);
+  cell(r, 1, profile.name.toUpperCase(), { size: 15, bold: true }, { horizontal: "center" });
+  r++;
+  // Logo (bigger), centred over the list, from this row down
+  const logoTop = r;
+  const logoRows = 9;
+  for (let i = 0; i < logoRows; i++) ws.getRow(r + i).height = 17;
+  addCentredLogo(workbook, ws, profile, widths.slice(0, 7), logoTop - 1 + 0.1, 150);
+  cell(r, 1, { richText: [{ text: "Ref No: ", font: FONT }, { text: "________________________", font: FONT }] });
+  const branch = cbnConfig.cbnBranchLines || [];
+  branch.forEach((b, i) => cell(r + 2 + i, 1, b, { bold: true }));
+  const dateRow = r + 5;
+  cell(dateRow, 6, "Date:");
+  cell(dateRow, 7, titleCase(periodText(filters)));
+  r += logoRows + 1;
+
+  ws.mergeCells(r, 1, r, 7);
+  const words = titleCase(amountInWords(total, { only: false }));
+  cell(r, 1, {
+    richText: [
+      { text: `Please credit the account of the underlisted beneficiaries and debit our ${cbnConfig.accountLabel || "Account"} number `, font: FONT },
+      { text: acct || "________________", font: { ...FONT, bold: true } },
+      { text: " with the total sum of ", font: FONT },
+      { text: `${words} (\u20A6${money(total)})`, font: { ...FONT, bold: true } },
+      { text: " only as per the details shown below:", font: FONT },
+    ],
+  }, {}, { wrapText: true, vertical: "top" });
+  ws.getRow(r).height = 34;
+  r += 1;
+
+  const heads = ["S/N", "BANK", "BANK CODE", "BENEFICIARY NAME/INITIALS", "ACCOUNT NUMBER", "AMOUNT (\u20A6)", "DESCRIPTION"];
+  heads.forEach((h, i) => {
+    const x = cell(r, i + 1, h, { bold: true }, { horizontal: "center", vertical: "middle", wrapText: true });
+    x.border = BOX;
+  });
+  ws.getRow(r).height = 30;
+  const headRow = r;
+  r++;
+  rows.forEach((row, i) => {
+    const vals = [i + 1, row.bank, row.code, row.name, row.account, row.amount, description];
+    vals.forEach((v, c) => {
+      const x = cell(r, c + 1, v);
+      x.border = BOX;
+      if (c === 0) x.alignment = { horizontal: "right", indent: 1 };
+      if (c === 1 || c === 3 || c === 4 || c === 6) x.alignment = { indent: 1 };
+      if (c === 2) { x.numFmt = "@"; x.alignment = { horizontal: "center" }; }
+      if (c === 4) x.numFmt = "@";
+      if (c === 5) { x.numFmt = "0.00"; x.alignment = { horizontal: "right", indent: 1 }; }
+    });
+    r++;
+  });
+  ws.pageSetup.printTitlesRow = `${headRow}:${headRow}`;
+  r += 1;
+
+  // Signatures: left A..D (thumb box in D), right E..H (thumb box in H)
+  const box = (top, col) => {
+    ws.mergeCells(top, col, top + 2, col);
+    const x = ws.getCell(top, col);
+    x.border = BOX;
+    cell(top + 3, col, "Thumb Print", { size: 10 }, { horizontal: "center" });
+  };
+  const nameValue = (name) => ({
+    richText: [{ text: "Name:  ", font: FONT }, { text: name ? name.toUpperCase() : "______________________", font: { ...FONT, bold: !!name } }],
+  });
+  // title, Name, Signature, Date one under the other; thumb box beside Name..Date
+  const block = (top, col, boxCol, title, name, bold) => {
+    cell(top, col, title, { bold });
+    cell(top + 1, col, nameValue(name));
+    cell(top + 2, col, "Signature:");
+    cell(top + 3, col, "Date:");
+    box(top + 1, boxCol);
+  };
+  cell(r, 1, "ALL DUE PROCESS COMPLIED WITH");
+  const first = r + 1;
+  for (let i = r; i < first + 12; i++) ws.getRow(i).height = 22;
+  block(first, 1, 4, "Authorized Signatory:", names.signatories[0], true);
+  block(r, 6, 8, "Submitted for Confirmation by", names.submittedBy, false);
+  block(first + 6, 1, 4, "Authorized Signatory:", names.signatories[1], true);
+  block(first + 5, 6, 8, "Confirmed Before Me:", names.confirmedBy, true);
+  ws.pageSetup.printArea = `A1:H${first + 11}`;
+}
+
 async function sendExcel(rows, filters, req, res) {
   const valueDate = todayDDMMYYYY();
   const exporter = new GenericExcelExporter();
@@ -355,9 +484,13 @@ async function sendExcel(rows, filters, req, res) {
   workbook.creator = profile.name.toUpperCase();
   workbook.created = new Date();
 
-  addScheduleSheet(workbook, exporter, rows, filters, valueDate, profile);
-  if ((cbnConfig.excel || {}).letterSheet) addLetterSheet(workbook, exporter, rows, filters, profile);
-  addUploadSheet(workbook, rows, valueDate);
+  if (cbnConfig.letterStyle === "letter") {
+    addDsaLetterSheet(workbook, rows, filters, profile);
+  } else {
+    addScheduleSheet(workbook, exporter, rows, filters, valueDate, profile);
+    if ((cbnConfig.excel || {}).letterSheet) addLetterSheet(workbook, exporter, rows, filters, profile);
+    addUploadSheet(workbook, rows, valueDate);
+  }
 
   exportFilename.setDownloadHeaders(res, await fileName(req, filters, "xlsx"));
   await workbook.xlsx.write(res);
@@ -487,6 +620,33 @@ async function sendPdf(controller, rows, filters, req, res) {
   const profile = await companySettings.getProfile();
 
   const isLetter = cbnConfig.letterStyle === "letter";
+  if (isLetter) {
+    const names = letterNames(filters);
+    const description = letterDescription(filters);
+    const pdf = await controller.generatePDFWithFallback(
+      path.join(__dirname, "../../templates/cbn-letter.html"),
+      {
+        agencyName: profile.name.toUpperCase(),
+        logoDataUrl: profile.logo || "",
+        cbnBranchLines: cbnConfig.cbnBranchLines || [],
+        period: titleCase(period),
+        accountLabel: cbnConfig.accountLabel || "Account",
+        cbnAccountNumber: str(cbnConfig.cbnAccountNumber),
+        amountWordsTitle: titleCase(amountInWords(total, { only: false })),
+        totalAmount: money(total),
+        details: rows.map((r, i) => ({
+          sn: i + 1, bank: r.bank, code: r.code, name: r.name, account: r.account,
+          amount: plainAmount(r.amount), description,
+        })),
+        signatories: names.signatories,
+        submittedBy: names.submittedBy,
+        confirmedBy: names.confirmedBy,
+      },
+      { format: "A4", landscape: false, marginTop: "8mm", marginBottom: "10mm", marginLeft: "8mm", marginRight: "8mm" },
+    );
+    exportFilename.setDownloadHeaders(res, await fileName(req, filters, "pdf"));
+    return res.send(pdf);
+  }
   const isMultiClass = filters.allClasses === "true" || filters.allClasses === true;
   let className = "";
   try {
