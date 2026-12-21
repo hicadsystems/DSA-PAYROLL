@@ -488,6 +488,18 @@ function addLetterSheet(workbook, exporter, rows, filters, profile) {
     });
     r++;
   });
+  // Total under the bank column, as in the PDF
+  for (let c = 1; c <= columns.length; c++) {
+    const x = ws.getCell(r, c);
+    x.border = BOX;
+    x.font = { size: 10, bold: true };
+  }
+  ws.getCell(r, 2).value = "TOTAL";
+  ws.getCell(r, 2).alignment = { horizontal: "left" };
+  ws.getCell(r, 6).value = round2(total);
+  ws.getCell(r, 6).numFmt = "0.00";
+  ws.getCell(r, 6).alignment = { horizontal: "right" };
+  r++;
   ws.pageSetup.printTitlesRow = `${headRow}:${headRow}`;
   r += 1;
 
