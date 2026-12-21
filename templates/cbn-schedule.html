@@ -341,13 +341,13 @@
 
     {{#if isLetter}}
     <!-- ================= COVER LETTER (DSA) ================= -->
-    <div class="refline">Ref No: <span class="blank" style="min-width: 70mm"></span></div>
+    <div class="refline">Ref No: {{#if refNo}}<b>{{refNo}}</b>{{else}}<span class="blank" style="min-width: 70mm"></span>{{/if}}</div>
 
     <div class="addr-row">
       <div class="to">{{#each cbnBranchLines}}<div>{{this}}</div>{{/each}}</div>
       {{#if @root.logoDataUrl}}<div class="addr-logo"><img src="{{{@root.logoDataUrl}}}" alt="" /></div>{{/if}}
       <div class="ref" style="align-self: flex-end">
-        <div>Date: <span class="blank"></span></div>
+        <div>Date: {{#if letterDate}}<b>{{letterDate}}</b>{{else}}<span class="blank"></span>{{/if}}</div>
       </div>
     </div>
 

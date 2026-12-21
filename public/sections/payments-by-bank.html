@@ -196,18 +196,31 @@
   </div>
 </div>
 
-<!-- CBN letter: signatory names, asked at each print -->
+<!-- CBN letter: signatory names (left) and Ref No / Date (right), asked at each print -->
 <div id="cbnSignModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-  <div class="bg-white rounded-lg shadow-lg w-80 p-5">
-    <h3 class="text-lg font-semibold mb-1">CBN Letter Signatories</h3>
-    <p class="text-xs text-gray-500 mb-3">A blank name prints a line to write on.</p>
-    <label for="cbnSignatory1" class="block text-sm font-medium">Authorized Signatory (first, left)</label>
-    <input type="text" id="cbnSignatory1" class="cbn-sig mt-1 mb-3 w-full border rounded px-2 py-1" autocomplete="off">
-    <label for="cbnSignatory2" class="block text-sm font-medium">Authorized Signatory (second, left)</label>
-    <input type="text" id="cbnSignatory2" class="cbn-sig mt-1 mb-3 w-full border rounded px-2 py-1" autocomplete="off">
-    <label for="cbnSubmittedBy" class="block text-sm font-medium">Submitted for Confirmation by (right)</label>
-    <input type="text" id="cbnSubmittedBy" class="cbn-sig mt-1 mb-4 w-full border rounded px-2 py-1" autocomplete="off">
-    <div class="flex justify-end space-x-2">
+  <div class="bg-white rounded-lg shadow-lg w-full max-w-2xl mx-4 p-5">
+    <h3 class="text-lg font-semibold mb-1">CBN Letter Details</h3>
+    <p class="text-xs text-gray-500 mb-4">Anything left blank prints a line to write on.</p>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-0">
+      <div class="md:pr-5">
+        <h4 class="text-sm font-semibold text-gray-700 mb-2">Signatories</h4>
+        <label for="cbnSignatory1" class="block text-sm font-medium">Authorized Signatory (first, left)</label>
+        <input type="text" id="cbnSignatory1" class="cbn-sig mt-1 mb-3 w-full border rounded px-2 py-1" autocomplete="off">
+        <label for="cbnSignatory2" class="block text-sm font-medium">Authorized Signatory (second, left)</label>
+        <input type="text" id="cbnSignatory2" class="cbn-sig mt-1 mb-3 w-full border rounded px-2 py-1" autocomplete="off">
+        <label for="cbnSubmittedBy" class="block text-sm font-medium">Submitted for Confirmation by (right)</label>
+        <input type="text" id="cbnSubmittedBy" class="cbn-sig mt-1 w-full border rounded px-2 py-1" autocomplete="off">
+      </div>
+      <div class="border-t pt-4 md:border-t-0 md:pt-0 md:border-l md:pl-5 border-gray-300">
+        <h4 class="text-sm font-semibold text-gray-700 mb-2">Letter</h4>
+        <label for="cbnRefNo" class="block text-sm font-medium">Ref No</label>
+        <input type="text" id="cbnRefNo" class="mt-1 mb-3 w-full border rounded px-2 py-1" autocomplete="off" placeholder="e.g. DSA/FIN/OPS/M/510/26">
+        <label for="cbnLetterDate" class="block text-sm font-medium">Date</label>
+        <input type="text" id="cbnLetterDate" class="mt-1 w-full border rounded px-2 py-1" autocomplete="off" placeholder="Any format, e.g. 21 December 2026">
+        <p class="text-xs text-gray-500 mt-1">Printed exactly as typed.</p>
+      </div>
+    </div>
+    <div class="flex justify-end space-x-2 mt-5">
       <button type="button" id="cbnSignCancelBtn" class="px-4 py-2 bg-gray-400 text-white rounded hover:bg-gray-500">Cancel</button>
       <button type="button" id="cbnSignContinueBtn" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">Continue</button>
     </div>
@@ -453,7 +466,7 @@
       });
       if (cbn) {
         params.append('cbnFormat', 'true');
-        const sigs = { signatory1: 'cbnSignatory1', signatory2: 'cbnSignatory2', submittedBy: 'cbnSubmittedBy' };
+        const sigs = { signatory1: 'cbnSignatory1', signatory2: 'cbnSignatory2', submittedBy: 'cbnSubmittedBy', refNo: 'cbnRefNo', letterDate: 'cbnLetterDate' };
         Object.entries(sigs).forEach(([key, id]) => {
           const v = (document.getElementById(id).value || '').trim();
           if (v) params.append(key, v);
