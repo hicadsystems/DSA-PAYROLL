@@ -365,115 +365,6 @@ function letterDescription(filters) {
   return `${cbnConfig.purpose} ${periodText(filters)}`.trim().toUpperCase();
 }
 
-function addDsaLetterSheet(workbook, rows, filters, profile) {
-  const ws = workbook.addWorksheet("CBN Letter", {
-    pageSetup: {
-      paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0,
-      margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
-    },
-    views: [{ showGridLines: false }],
-  });
-  // A..G: the list; H: room for the right-hand thumb print boxes
-  const widths = [6, 18, 10, 30, 16, 15, 44, 16];
-  widths.forEach((w, i) => (ws.getColumn(i + 1).width = w));
-  const FONT = { name: "Calibri", size: 11 };
-  const cell = (r, c, value, font = {}, align) => {
-    const x = ws.getCell(r, c);
-    x.value = value;
-    x.font = { ...FONT, ...font };
-    if (align) x.alignment = align;
-    return x;
-  };
-  const total = round2(rows.reduce((s, r) => s + r.amount, 0));
-  const names = letterNames(filters);
-  const description = letterDescription(filters);
-  const acct = str(cbnConfig.cbnAccountNumber);
-
-  let r = 1;
-  ws.mergeCells(r, 1, r, 7);
-  cell(r, 1, "RESTRICTED", { size: 9 }, { horizontal: "center" });
-  r += 2;
-  ws.mergeCells(r, 1, r, 7);
-  cell(r, 1, profile.name.toUpperCase(), { size: 15, bold: true }, { horizontal: "center" });
-  r++;
-  // Logo (bigger), centred over the list, from this row down
-  const logoTop = r;
-  const logoRows = 9;
-  for (let i = 0; i < logoRows; i++) ws.getRow(r + i).height = 17;
-  addCentredLogo(workbook, ws, profile, widths.slice(0, 7), logoTop - 1 + 0.1, 150);
-  cell(r, 1, { richText: [{ text: "Ref No: ", font: FONT }, { text: "________________________", font: FONT }] });
-  const branch = cbnConfig.cbnBranchLines || [];
-  branch.forEach((b, i) => cell(r + 2 + i, 1, b, { bold: true }));
-  const dateRow = r + 5;
-  cell(dateRow, 6, "Date:");
-  cell(dateRow, 7, titleCase(periodText(filters)));
-  r += logoRows + 1;
-
-  ws.mergeCells(r, 1, r, 7);
-  const words = titleCase(amountInWords(total, { only: false }));
-  cell(r, 1, {
-    richText: [
-      { text: `Please credit the account of the underlisted beneficiaries and debit our ${cbnConfig.accountLabel || "Account"} number `, font: FONT },
-      { text: acct || "________________", font: { ...FONT, bold: true } },
-      { text: " with the total sum of ", font: FONT },
-      { text: `${words} (\u20A6${money(total)})`, font: { ...FONT, bold: true } },
-      { text: " only as per the details shown below:", font: FONT },
-    ],
-  }, {}, { wrapText: true, vertical: "top" });
-  ws.getRow(r).height = 34;
-  r += 1;
-
-  const heads = ["S/N", "BANK", "BANK CODE", "BENEFICIARY NAME/INITIALS", "ACCOUNT NUMBER", "AMOUNT (\u20A6)", "DESCRIPTION"];
-  heads.forEach((h, i) => {
-    const x = cell(r, i + 1, h, { bold: true }, { horizontal: "center", vertical: "middle", wrapText: true });
-    x.border = BOX;
-  });
-  ws.getRow(r).height = 30;
-  const headRow = r;
-  r++;
-  rows.forEach((row, i) => {
-    const vals = [i + 1, row.bank, row.code, row.name, row.account, row.amount, description];
-    vals.forEach((v, c) => {
-      const x = cell(r, c + 1, v);
-      x.border = BOX;
-      if (c === 0) x.alignment = { horizontal: "right", indent: 1 };
-      if (c === 1 || c === 3 || c === 4 || c === 6) x.alignment = { indent: 1 };
-      if (c === 2) { x.numFmt = "@"; x.alignment = { horizontal: "center" }; }
-      if (c === 4) x.numFmt = "@";
-      if (c === 5) { x.numFmt = "0.00"; x.alignment = { horizontal: "right", indent: 1 }; }
-    });
-    r++;
-  });
-  ws.pageSetup.printTitlesRow = `${headRow}:${headRow}`;
-  r += 1;
-
-  // Signatures: left A..D (thumb box in D), right E..H (thumb box in H)
-  const box = (top, col) => {
-    ws.mergeCells(top, col, top + 2, col);
-    const x = ws.getCell(top, col);
-    x.border = BOX;
-    cell(top + 3, col, "Thumb Print", { size: 10 }, { horizontal: "center" });
-  };
-  const nameValue = (name) => ({
-    richText: [{ text: "Name:  ", font: FONT }, { text: name ? name.toUpperCase() : "______________________", font: { ...FONT, bold: !!name } }],
-  });
-  // title, Name, Signature, Date one under the other; thumb box beside Name..Date
-  const block = (top, col, boxCol, title, name, bold) => {
-    cell(top, col, title, { bold });
-    cell(top + 1, col, nameValue(name));
-    cell(top + 2, col, "Signature:");
-    cell(top + 3, col, "Date:");
-    box(top + 1, boxCol);
-  };
-  cell(r, 1, "ALL DUE PROCESS COMPLIED WITH");
-  const first = r + 1;
-  for (let i = r; i < first + 12; i++) ws.getRow(i).height = 22;
-  block(first, 1, 4, "Authorized Signatory:", names.signatories[0], true);
-  block(r, 6, 8, "Submitted for Confirmation by", names.submittedBy, false);
-  block(first + 6, 1, 4, "Authorized Signatory:", names.signatories[1], true);
-  block(first + 5, 6, 8, "Confirmed Before Me:", names.confirmedBy, true);
-  ws.pageSetup.printArea = `A1:H${first + 11}`;
-}
 
 async function sendExcel(rows, filters, req, res) {
   const valueDate = todayDDMMYYYY();
@@ -485,12 +376,13 @@ async function sendExcel(rows, filters, req, res) {
   workbook.created = new Date();
 
   if (cbnConfig.letterStyle === "letter") {
-    addDsaLetterSheet(workbook, rows, filters, profile);
+    // DSA: the letter lists every beneficiary, so no separate schedule sheet
+    addLetterSheet(workbook, exporter, rows, filters, profile);
   } else {
     addScheduleSheet(workbook, exporter, rows, filters, valueDate, profile);
     if ((cbnConfig.excel || {}).letterSheet) addLetterSheet(workbook, exporter, rows, filters, profile);
-    addUploadSheet(workbook, rows, valueDate);
   }
+  addUploadSheet(workbook, rows, valueDate);
 
   exportFilename.setDownloadHeaders(res, await fileName(req, filters, "xlsx"));
   await workbook.xlsx.write(res);
@@ -518,17 +410,19 @@ function letterParagraph(total) {
 
 // Cover letter as an Excel sheet (DSA), styled like the other exports
 function addLetterSheet(workbook, exporter, rows, filters, profile) {
-  const { purpose, banks, total } = letterFigures(rows, filters);
+  const { total } = letterFigures(rows, filters);
   const primary = exporter.config.colors.primary;
   const ws = workbook.addWorksheet("Cover Letter", {
     pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
   const columns = [
-    { header: "Serial", key: "sn", width: 9, align: "center" },
-    { header: "Bank", key: "bank", width: 30 },
-    { header: "No. of Beneficiary", key: "items", width: 16, align: "center", wrapText: true },
-    { header: "Amount", key: "amount", width: 20, align: "right", numFmt: "\u20A6#,##0.00" },
-    { header: "Purpose", key: "purpose", width: 40, wrapText: true },
+    { header: "S/N", key: "sn", width: 6, align: "right" },
+    { header: "BANK", key: "bank", width: 18 },
+    { header: "BANK CODE", key: "code", width: 13, align: "center", wrapText: true },
+    { header: "BENEFICIARY NAME/INITIALS", key: "name", width: 30, wrapText: true },
+    { header: "ACCOUNT NUMBER", key: "account", width: 16, wrapText: true },
+    { header: "AMOUNT (\u20A6)", key: "amount", width: 15, align: "right" },
+    { header: "DESCRIPTION", key: "description", width: 36 },
   ];
   columns.forEach((c, i) => (ws.getColumn(i + 1).width = c.width));
 
@@ -544,73 +438,73 @@ function addLetterSheet(workbook, exporter, rows, filters, profile) {
     return c;
   };
   text(r, 1, "Ref No: ");
-  // Company logo in the middle, beside Ref No and the addressee
-  addCentredLogo(workbook, ws, profile, columns.map((c) => c.width), r - 1 + 0.1, 80);
+  // Company logo in the middle, beside Ref No and the addressee (bigger than before)
+  addCentredLogo(workbook, ws, profile, columns.map((c) => c.width), r - 1 + 0.1, 120);
   r += 2;
   const branch = cbnConfig.cbnBranchLines || [];
   branch.forEach((b, i) => {
     text(r, 1, b, { bold: true });
-    if (i === branch.length - 1) text(r, 5, "Date: ");
+    if (i === branch.length - 1) text(r, 6, "Date: ");
     r++;
   });
-  r++;
+  r += 2;
   ws.mergeCells(r, 1, r, columns.length);
   const p = text(r, 1, letterParagraph(total));
   p.alignment = { wrapText: true, vertical: "top" };
-  ws.getRow(r).height = 48;
+  ws.getRow(r).height = 40;
   r += 2;
 
+  // Beneficiary list, black borders, amounts as 2500000.00, no total row
   exporter.addColumnHeaders(ws, columns, r);
+  ws.getRow(r).eachCell((c) => (c.border = BOX));
+  ws.getRow(r).height = 30;
+  const headRow = r;
   r++;
-  const lettersRow = ws.getRow(r);
-  columns.forEach((_, i) => {
-    const c = lettersRow.getCell(i + 1);
-    c.value = `(${LETTERS[i]})`;
-    c.font = { size: 9, color: { argb: "FF4A4A4A" } };
-    c.alignment = { horizontal: "center" };
-    c.border = LIGHT_BOX;
+  const description = letterDescription(filters);
+  rows.forEach((row, i) => {
+    const vals = [i + 1, row.bank, row.code, row.name, row.account, row.amount, description];
+    vals.forEach((v, c) => {
+      const x = ws.getCell(r, c + 1);
+      x.value = v;
+      x.font = { size: 10 };
+      x.border = BOX;
+      if (c === 0) x.alignment = { horizontal: "right" };
+      if (c === 2) { x.numFmt = "@"; x.alignment = { horizontal: "center" }; }
+      if (c === 4) x.numFmt = "@";
+      if (c === 5) { x.numFmt = "0.00"; x.alignment = { horizontal: "right" }; }
+    });
+    r++;
   });
-  r++;
-  const data = banks.map((b, i) => ({ sn: i + 1, bank: b.bank, items: b.items, amount: b.amount, purpose }));
-  r = exporter.addDataRows(ws, data, columns, r);
-  exporter.addTotalsRow(
-    ws,
-    { label: "Total", values: { 3: rows.length, 4: total } },
-    columns,
-    r,
-  );
-  ws.getCell(r, 3).numFmt = "0";
-  ws.getCell(r, 3).alignment = { horizontal: "center" };
-  ws.getCell(r, 5).value = cbnConfig.debitNarration || "";
-  ws.getCell(r, 5).font = { bold: true };
-  r += 2;
+  ws.pageSetup.printTitlesRow = `${headRow}:${headRow}`;
+  r += 1;
 
   text(r, 1, "ALL DUE PROCESS COMPLIED WITH", { bold: true, color: { argb: primary } });
   r += 2;
-  const pair = (left, right, head = false) => {
-    ws.mergeCells(r, 1, r, 2);
-    ws.mergeCells(r, 4, r, 5);
-    const font = head ? { bold: true, color: { argb: primary } } : {};
-    const a = text(r, 1, left, font);
-    const b = text(r, 4, right, font);
-    if (head) {
-      const line = { bottom: { style: "thin", color: { argb: primary } } };
-      a.border = line;
-      b.border = line;
-    }
-    ws.getRow(r).height = head ? 20 : 24;
-    r++;
+
+  // Signature blocks: left text A:B with the thumb box in C, right text D:E with the box in F
+  const names = letterNames(filters);
+  const line = { bottom: { style: "thin", color: { argb: primary } } };
+  const block = (top, from, to, boxCol, title, name) => {
+    const row = (i, value, font) => {
+      ws.mergeCells(top + i, from, top + i, to);
+      return text(top + i, from, value, font);
+    };
+    row(0, title, { bold: true, color: { argb: primary } }).border = line;
+    row(1, name
+      ? { richText: [{ text: "Name: ", font: { size: 10 } }, { text: name.toUpperCase(), font: { size: 10, bold: true } }] }
+      : "Name: ______________________");
+    row(2, "Signature: ______________________");
+    row(3, "Date: ______________________");
+    ws.mergeCells(top + 1, boxCol, top + 3, boxCol);
+    ws.getCell(top + 1, boxCol).border = BOX;
+    const cap = text(top + 4, boxCol, "Thumb Print", { size: 9 });
+    cap.alignment = { horizontal: "center" };
   };
-  const block = (leftHead, rightHead) => {
-    pair(leftHead, rightHead, true);
-    pair("Name: ", "Name: ");
-    pair("Signature: ______________   Thumb Print", "Signature: ______________   Thumb Print");
-    pair("Date: ", "Date: ");
-    pair("GSM No: ", "GSM No: ");
-    r++;
-  };
-  block("Authorised Signatory", "Submitted for Confirmation by");
-  block("Authorised Signatory", "Confirmed Before Me");
+  for (let i = r; i < r + 11; i++) ws.getRow(i).height = 22;
+  block(r, 1, 2, 3, "Authorized Signatory:", names.signatories[0]);
+  block(r, 4, 5, 6, "Submitted for Confirmation by", names.submittedBy);
+  block(r + 6, 1, 2, 3, "Authorized Signatory:", names.signatories[1]);
+  block(r + 6, 4, 5, 6, "Confirmed Before Me:", names.confirmedBy);
 }
 
 // ── PDF: E-Payment Schedule + beneficiary list ───────────────────────────
