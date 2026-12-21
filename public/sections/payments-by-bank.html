@@ -146,6 +146,25 @@
           <label for="cbnFormat" class="text-sm">CBN Format</label>
         </div>
       </div>
+      <!-- CBN letter signatories (typed at each print; a blank name prints a line) -->
+      <div id="cbnSignatories" class="hidden grid grid-cols-1 md:grid-cols-2 gap-3 border rounded p-3">
+        <div>
+          <label for="cbnSignatory1" class="block text-sm font-medium">Authorized Signatory 1</label>
+          <input type="text" id="cbnSignatory1" class="cbn-sig mt-1 w-full border rounded px-2 py-1" autocomplete="off">
+        </div>
+        <div>
+          <label for="cbnSubmittedBy" class="block text-sm font-medium">Submitted for Confirmation by</label>
+          <input type="text" id="cbnSubmittedBy" class="cbn-sig mt-1 w-full border rounded px-2 py-1" autocomplete="off">
+        </div>
+        <div>
+          <label for="cbnSignatory2" class="block text-sm font-medium">Authorized Signatory 2</label>
+          <input type="text" id="cbnSignatory2" class="cbn-sig mt-1 w-full border rounded px-2 py-1" autocomplete="off">
+        </div>
+        <div>
+          <label for="cbnConfirmedBy" class="block text-sm font-medium">Confirmed Before Me</label>
+          <input type="text" id="cbnConfirmedBy" class="cbn-sig mt-1 w-full border rounded px-2 py-1" autocomplete="off">
+        </div>
+      </div>
       <!-- Buttons -->
       <div class="flex space-x-2 pt-2">
         <button type="reset" id="clearPrintBtn"
@@ -411,7 +430,14 @@
         format, month, year,
         summaryOnly: summary ? 'true' : 'false'
       });
-      if (cbn) params.append('cbnFormat', 'true');
+      if (cbn) {
+        params.append('cbnFormat', 'true');
+        const sigs = { signatory1: 'cbnSignatory1', signatory2: 'cbnSignatory2', submittedBy: 'cbnSubmittedBy', confirmedBy: 'cbnConfirmedBy' };
+        Object.entries(sigs).forEach(([key, id]) => {
+          const v = (document.getElementById(id).value || '').trim();
+          if (v) params.append(key, v);
+        });
+      }
 
       if (specificBankRadio.checked && bankNameSelect.value) {
         params.append('bankName', bankNameSelect.value);
@@ -534,7 +560,13 @@
     const wrap = document.getElementById("summaryReportWrap");
     if (cbnFormatCheck.checked) document.getElementById("summaryReport").checked = false;
     wrap.classList.toggle("hidden", cbnFormatCheck.checked);
+    document.getElementById("cbnSignatories").classList.toggle("hidden", !cbnFormatCheck.checked);
   }
+  // Keep the last names typed, so the next print starts from them
+  document.querySelectorAll(".cbn-sig").forEach((el) => {
+    try { el.value = localStorage.getItem("cbnSig:" + el.id) || ""; } catch (e) {}
+    el.addEventListener("input", () => { try { localStorage.setItem("cbnSig:" + el.id, el.value); } catch (e) {} });
+  });
   cbnFormatCheck.addEventListener("change", toggleCbnFormat);
 
   // ── Init ────────────────────────────────────────────────────────
