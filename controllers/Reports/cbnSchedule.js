@@ -362,6 +362,8 @@ function letterNames(filters) {
     signatories: [str(filters.signatory1), str(filters.signatory2)],
     submittedBy: str(filters.submittedBy),
     confirmedBy: str(filters.confirmedBy),
+    refNo: str(filters.refNo),
+    letterDate: str(filters.letterDate),
   };
 }
 
@@ -449,14 +451,21 @@ function addLetterSheet(workbook, exporter, rows, filters, profile) {
     c.font = { size: 10, ...font };
     return c;
   };
-  text(r, 1, "Ref No: ");
+  const letterInfo = letterNames(filters);
+  text(r, 1, letterInfo.refNo
+    ? { richText: [{ text: "Ref No: ", font: { size: 10 } }, { text: letterInfo.refNo, font: { size: 10, bold: true } }] }
+    : "Ref No: ");
   // Company logo in the middle, beside Ref No and the addressee (bigger than before)
   addCentredLogo(workbook, ws, profile, columns.map((c) => c.width), r - 1 + 0.1, 120);
   r += 2;
   const branch = cbnConfig.cbnBranchLines || [];
   branch.forEach((b, i) => {
     text(r, 1, b, { bold: true });
-    if (i === branch.length - 1) text(r, 6, "Date: ");
+    if (i === branch.length - 1) {
+      text(r, 6, letterInfo.letterDate
+        ? { richText: [{ text: "Date: ", font: { size: 10 } }, { text: letterInfo.letterDate, font: { size: 10, bold: true } }] }
+        : "Date: ");
+    }
     r++;
   });
   r += 2;
