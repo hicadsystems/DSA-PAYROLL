@@ -958,6 +958,9 @@ class ReportController extends BaseReportController {
       filters.locationName = filters.location
         ? await reportService.getLocationName(filters.location)
         : "";
+      filters.paymentTypeName = filters.paymentType
+        ? await reportService.getPaymentTypeName(filters.paymentType)
+        : "";
       const result = await reportService.getPaymentsByBank(filters);
 
       if (isCbn) {

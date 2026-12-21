@@ -33,6 +33,12 @@ class ReportService {
     } = filters;
     // CBN format needs the bank's full name and CBN code on each row
     const isCbn = filters.cbnFormat === "true" || filters.cbnFormat === true;
+    // One payment type (e.g. PT312) instead of net pay: that element's amount
+    // this month, for staff calculated this month who were paid it.
+    const paymentType = String(filters.paymentType || "").trim();
+    const ptJoin = paymentType
+      ? "INNER JOIN py_masterpayded mp ON mp.his_empno = we.empl_id AND mp.his_type = ? AND mp.amtthismth > 0"
+      : "";
 
     // Determine which databases to query
     let databasesToQuery = [];
@@ -102,10 +108,11 @@ class ReportService {
               we.bankbranch,
               bnk.branchname as bank_branch_name,
               COUNT(DISTINCT we.empl_id) as employee_count,
-              ROUND(SUM(mc.his_netmth), 2) as total_net
+              ROUND(SUM(${paymentType ? "mp.amtthismth" : "mc.his_netmth"}), 2) as total_net
             FROM py_wkemployees we
             CROSS JOIN (SELECT ord, mth FROM py_stdrate WHERE type = 'BT05') sr
             INNER JOIN py_mastercum mc ON mc.his_empno = we.empl_id AND mc.his_type = sr.mth
+            ${ptJoin}
             LEFT JOIN py_bank bnk ON TRIM(LEADING '0' FROM TRIM(bnk.bankcode)) = TRIM(LEADING '0' FROM TRIM(we.Bankcode))
                             AND TRIM(LEADING '0' FROM TRIM(bnk.branchcode)) = TRIM(LEADING '0' FROM TRIM(we.bankbranch))
             WHERE 1=1
@@ -118,6 +125,7 @@ class ReportService {
           `;
 
           const params = [];
+          if (paymentType) params.push(paymentType);
           if (year) params.push(year);
           if (month) params.push(month);
           if (bankName) params.push(bankName);
@@ -146,10 +154,11 @@ class ReportService {
                 we.BankACNumber,
                 bnk.branchname as bank_branch_name,
                 ${isCbn ? "bnk.bankname as bank_name, bnk.cbn_code," : ""}
-                ROUND(mc.his_netmth, 2) as total_net
+                ROUND(${paymentType ? "mp.amtthismth" : "mc.his_netmth"}, 2) as total_net
             FROM py_wkemployees we
             CROSS JOIN (SELECT ord, mth FROM py_stdrate WHERE type = 'BT05') sr
             INNER JOIN py_mastercum mc ON mc.his_empno = we.empl_id AND mc.his_type = sr.mth
+            ${ptJoin}
             LEFT JOIN py_bank bnk ON TRIM(LEADING '0' FROM TRIM(bnk.bankcode)) = TRIM(LEADING '0' FROM TRIM(we.Bankcode))
                             AND TRIM(LEADING '0' FROM TRIM(bnk.branchcode)) = TRIM(LEADING '0' FROM TRIM(we.bankbranch))
             LEFT JOIN py_title tt ON tt.Titlecode = we.Title
@@ -162,6 +171,7 @@ class ReportService {
           `;
 
           const params = [];
+          if (paymentType) params.push(paymentType);
           if (year) params.push(year);
           if (month) params.push(month);
           if (bankName) params.push(bankName);
@@ -475,6 +485,26 @@ class ReportService {
     `;
     const [rows] = await pool.query(query);
     return rows;
+  }
+
+  // Payments (BP/BT/PT) for the payment type option on Payments by Bank
+  async getPaymentTypes() {
+    const [rows] = await pool.query(
+      `SELECT PaymentType AS code, elmDesc AS description
+       FROM py_elementtype
+       WHERE LEFT(PaymentType, 2) IN ('BP', 'BT', 'PT')
+       ORDER BY PaymentType`,
+    );
+    return rows;
+  }
+
+  async getPaymentTypeName(code) {
+    if (!code) return "";
+    const [rows] = await pool.query(
+      "SELECT elmDesc FROM py_elementtype WHERE PaymentType = ? LIMIT 1",
+      [code],
+    );
+    return (rows[0] && String(rows[0].elmDesc || "").trim()) || code;
   }
 
   async getLocationName(locationCode) {

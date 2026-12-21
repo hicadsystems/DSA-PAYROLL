@@ -83,12 +83,22 @@
       </select>
     </div>
 
-    <div>
-      <label for="locationFilter" class="block text-sm font-medium mb-1">Location</label>
-      <select id="locationFilter" name="location"
-        class="w-full bg-transparent border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent">
-        <option value="">All Locations</option>
-      </select>
+    <!-- Location + Payment Type -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div>
+        <label for="locationFilter" class="block text-sm font-medium mb-1">Location</label>
+        <select id="locationFilter" name="location"
+          class="w-full bg-transparent border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+          <option value="">All Locations</option>
+        </select>
+      </div>
+      <div>
+        <label for="paymentTypeFilter" class="block text-sm font-medium mb-1">Payment Type</label>
+        <select id="paymentTypeFilter" name="paymentType"
+          class="w-full bg-transparent border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+          <option value="">Net Pay (all payments)</option>
+        </select>
+      </div>
     </div>
 
     <!-- Month + Year -->
@@ -456,6 +466,10 @@
       if (locationFilter.value) {
         params.append('location', locationFilter.value);
       }
+      const ptSelect = document.getElementById("paymentTypeFilter");
+      if (ptSelect && ptSelect.value) {
+        params.append('paymentType', ptSelect.value);
+      }
       if (allClassesCheck.checked) {
         params.append('allClasses', 'true');
         if (specificClassSelect.value) {
@@ -563,6 +577,8 @@
     toggleSpecificClassSelect();
     cbnFormatCheck.checked = false;
     toggleCbnFormat();
+    const ptSel = document.getElementById("paymentTypeFilter");
+    if (ptSel) ptSel.value = "";
   });
 
   // CBN Format replaces the Summary option: hide it while ticked
@@ -579,10 +595,33 @@
   });
   cbnFormatCheck.addEventListener("change", toggleCbnFormat);
 
+  // Payment types (payments only), for paying one element instead of net pay
+  async function loadPaymentTypes() {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await auth.fetchWithAuth(`${API_BASE}/payment-types`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (!response.ok) return;
+      const result = await response.json();
+      const sel = document.getElementById("paymentTypeFilter");
+      if (!sel || !result || !Array.isArray(result.data)) return;
+      sel.innerHTML = '<option value="">Net Pay (all payments)</option>';
+      result.data.forEach(pt => {
+        if (!pt || !pt.code) return;
+        const option = document.createElement('option');
+        option.value = String(pt.code);
+        option.textContent = `${pt.code} - ${String(pt.description || '').trim()}`;
+        sel.appendChild(option);
+      });
+    } catch (e) { console.error('Error loading payment types:', e); }
+  }
+
   // ── Init ────────────────────────────────────────────────────────
   toggleBankInput();
   toggleSpecificClassSelect();
   loadBanks();
+  loadPaymentTypes();
   loadPayrollClasses();
   loadCurrentPeriod();
 </script>

@@ -362,6 +362,14 @@ function letterNames(filters) {
 }
 
 function letterDescription(filters) {
+  // One payment type chosen: "PMT of <payment type> for the Month of Dec 26"
+  const typeName = str(filters.paymentTypeName);
+  if (typeName) {
+    const m = MONTHS[(parseInt(filters.month, 10) || 0) - 1] || "";
+    const mon = m ? m.charAt(0) + m.slice(1, 3).toLowerCase() : "";
+    const yy = str(filters.year).slice(-2);
+    return `PMT of ${typeName} for the Month of ${mon} ${yy}`.replace(/\s+/g, " ").trim();
+  }
   return `${cbnConfig.purpose} ${periodText(filters)}`.trim().toUpperCase();
 }
 
@@ -472,6 +480,7 @@ function addLetterSheet(workbook, exporter, rows, filters, profile) {
       if (c === 2) { x.numFmt = "@"; x.alignment = { horizontal: "center" }; }
       if (c === 4) x.numFmt = "@";
       if (c === 5) { x.numFmt = "0.00"; x.alignment = { horizontal: "right" }; }
+      if (c === 6) x.alignment = { wrapText: true, vertical: "middle" };
     });
     r++;
   });

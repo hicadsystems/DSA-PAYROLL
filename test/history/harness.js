@@ -155,6 +155,8 @@ const SCENARIOS = [
     [{ ...base, summaryOnly: "true" }],
     [{ ...base, summaryOnly: "false" }],
     [{ ...base, summaryOnly: "false", cbnFormat: "true" }],
+    [{ ...base, summaryOnly: "false", cbnFormat: "true", paymentType: "PT312", location: "LOC1" }],
+    [{ ...base, summaryOnly: "true", paymentType: "PT312" }],
     [{ ...base, summaryOnly: "true", bankName: "011" }],
     [{ ...base, summaryOnly: "false", bankName: "011", location: "LOC1" }],
     [{ ...base, allClasses: "true", specificClass: "2" }],
