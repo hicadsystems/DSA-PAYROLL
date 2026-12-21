@@ -136,33 +136,34 @@ router.get('/nominal-processed', verifyToken, async (req, res) => {
       });
     }
 
-    // sun = 888 → use current month (mth), else use previous month (pmth)
-    const useCurrentMonth = sun >= 888;
-    const targetYear = ord;
-    const targetMonth = useCurrentMonth ? mth : pmth;
-
-    const [logRows] = await pool.query(
-      `SELECT records_processed
-       FROM ${currentClass}.py_performance_log
-       WHERE procedure_name = 'sp_extractrec_optimized'
-         AND process_year = ?
-         AND process_month = ?
-         AND status = 'SUCCESS'
-       ORDER BY completed_at DESC
-       LIMIT 1`,
-      [targetYear, targetMonth]
-    );
-
-    const recordsProcessed = logRows.length > 0 ? logRows[0].records_processed : 0;
+    // New month not calculated yet: show last month's calculated staff.
+    // February-December: last month's rows are still in py_mastercum.
+    // January: last month is December of the previous year, in pay history.
+    const curMonth = Number(mth) || 0;
+    const curYear = Number(ord) || 0;
+    let prevYear = curYear;
+    let prevMonth = curMonth - 1;
+    let previous = 0;
+    if (prevMonth >= 1) {
+      const [rows] = await pool.query(
+        `SELECT COUNT(DISTINCT his_empno) AS n FROM ${currentClass}.py_mastercum WHERE his_type = ?`,
+        [prevMonth]
+      );
+      previous = Number(rows[0] && rows[0].n) || 0;
+    } else {
+      prevYear = curYear - 1;
+      prevMonth = 12;
+      const [rows] = await pool.query(
+        `SELECT COUNT(DISTINCT his_empno) AS n FROM ${currentClass}.py_payhistory
+         WHERE his_year = ? AND IFNULL(amtthismth12, 0) <> 0`,
+        [prevYear]
+      );
+      previous = Number(rows[0] && rows[0].n) || 0;
+    }
 
     res.json({
       success: true,
-      data: {
-        nominalProcessed: recordsProcessed,
-        period: useCurrentMonth ? 'current' : 'previous',
-        year: targetYear,
-        month: targetMonth
-      }
+      data: { nominalProcessed: previous, period: 'previous', year: prevYear, month: prevMonth }
     });
 
   } catch (error) {
