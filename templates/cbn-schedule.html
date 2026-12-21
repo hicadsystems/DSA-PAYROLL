@@ -238,6 +238,13 @@
         color: {{theme}};
       }
       table.list td.nw { white-space: nowrap; }
+      table.list td.desc { font-size: 7.5pt; white-space: nowrap; }
+      table.list tfoot { display: table-footer-group; }
+      table.list tfoot td.sign-cell {
+        border: none;
+        padding: 10px 0 0;
+        font-size: 9.5pt;
+      }
       .sign {
         display: grid;
         grid-template-columns: 1fr 1fr;
@@ -336,12 +343,12 @@
       <thead>
         <tr>
           <th style="width: 5%">S/N</th>
-          <th style="width: 15%">BANK</th>
-          <th style="width: 7%">BANK CODE</th>
+          <th style="width: 12%">BANK</th>
+          <th style="width: 6%">BANK CODE</th>
           <th>BENEFICIARY NAME/INITIALS</th>
           <th style="width: 13%">ACCOUNT NUMBER</th>
           <th style="width: 12%">AMOUNT (&#8358;)</th>
-          <th style="width: 24%">DESCRIPTION</th>
+          <th style="width: 31%">DESCRIPTION</th>
         </tr>
       </thead>
       <tbody>
@@ -353,24 +360,29 @@
           <td>{{name}}</td>
           <td class="nw">{{account}}</td>
           <td class="r nw">{{amount}}</td>
-          <td class="nw">{{description}}</td>
+          <td class="desc">{{description}}</td>
         </tr>
         {{/each}}
       </tbody>
+      <!-- In the table footer so it repeats at the bottom of every page -->
+      <tfoot>
+        <tr>
+          <td colspan="7" class="sign-cell">
+            <div class="due">ALL DUE PROCESS COMPLIED WITH</div>
+            <div class="sign">
+              <div>
+                {{> signBlock title="Authorized Signatory:" name=signatories.[0]}}
+                {{> signBlock title="Authorized Signatory:" name=signatories.[1]}}
+              </div>
+              <div>
+                {{> signBlock title="Submitted for Confirmation by" name=submittedBy}}
+                {{> signBlock title="Confirmed Before Me:" name=confirmedBy}}
+              </div>
+            </div>
+          </td>
+        </tr>
+      </tfoot>
     </table>
-
-    <div class="due">ALL DUE PROCESS COMPLIED WITH</div>
-
-    <div class="sign">
-      <div>
-        {{> signBlock title="Authorized Signatory:" name=signatories.[0]}}
-        {{> signBlock title="Authorized Signatory:" name=signatories.[1]}}
-      </div>
-      <div>
-        {{> signBlock title="Submitted for Confirmation by" name=submittedBy}}
-        {{> signBlock title="Confirmed Before Me:" name=confirmedBy}}
-      </div>
-    </div>
 
     {{else}}
     <!-- ================= E-PAYMENT SCHEDULE (Navy, DIA) ================= -->

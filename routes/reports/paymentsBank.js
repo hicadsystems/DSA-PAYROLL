@@ -16,6 +16,16 @@ router.post('/export/pdf', verifyToken, historicalReportMiddleware, reportsContr
 router.post('/export/excel', verifyToken, historicalReportMiddleware, reportsController.generatePaymentsByBankExcel.bind(reportsController));
 
 // PAYMENTS-BANK - FETCH FILTER OPTIONS
+router.get('/payment-types', verifyToken, async (req, res) => {
+  try {
+    const reportService = require('../../services/Reports/reportServices');
+    res.json({ success: true, data: await reportService.getPaymentTypes() });
+  } catch (error) {
+    console.error('Payment types error:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 router.get('/filter-options', verifyToken, reportsController.getFilterOptions.bind(reportsController));
 
 
