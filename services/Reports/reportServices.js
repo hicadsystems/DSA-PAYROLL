@@ -1,5 +1,14 @@
 const pool = require("../../config/db");
 
+// Payments by Bank: special choices on the Location and Payment Type lists.
+// "DSA" location = staff with no location on their personnel record.
+const NO_LOCATION = "__NONE__";
+const NO_LOCATION_NAME = "DSA";
+// "DSS Salary" = consolidated pay + DSS allowance - all deductions and tax.
+const DSS_SALARY = "DSS_SALARY";
+const DSS_SALARY_NAME = "DSS Salary";
+const DSS_SALARY_PAY = ["BP303", "BT301"];
+
 class ReportService {
   async _getPeriod(year, month) {
     // If explicit year+month supplied, use them directly — no DB round-trip needed
@@ -36,9 +45,34 @@ class ReportService {
     // One payment type (e.g. PT312) instead of net pay: that element's amount
     // this month, for staff calculated this month who were paid it.
     const paymentType = String(filters.paymentType || "").trim();
-    const ptJoin = paymentType
-      ? "INNER JOIN py_masterpayded mp ON mp.his_empno = we.empl_id AND mp.his_type = ? AND mp.amtthismth > 0"
-      : "";
+    // DSS Salary: consolidated pay + DSS allowance this month, minus every
+    // deduction and loan (PR/PL) and the month's tax. Only staff who were
+    // paid consolidated pay or the DSS allowance this month are listed.
+    const isDssSalary = paymentType === DSS_SALARY;
+    const ptJoin = isDssSalary
+      ? `INNER JOIN (
+            SELECT his_empno,
+                   SUM(CASE WHEN his_type IN (${DSS_SALARY_PAY.map(() => "?").join(", ")}) THEN amtthismth ELSE 0 END) AS pay,
+                   SUM(CASE WHEN LEFT(his_type, 2) IN ('PR', 'PL') THEN amtthismth ELSE 0 END) AS deductions
+            FROM py_masterpayded
+            GROUP BY his_empno
+         ) mp ON mp.his_empno = we.empl_id AND mp.pay > 0`
+      : paymentType
+        ? "INNER JOIN py_masterpayded mp ON mp.his_empno = we.empl_id AND mp.his_type = ? AND mp.amtthismth > 0"
+        : "";
+    const ptParams = isDssSalary ? [...DSS_SALARY_PAY] : paymentType ? [paymentType] : [];
+    const amountExpr = isDssSalary
+      ? "(mp.pay - mp.deductions - COALESCE(mc.his_taxmth, 0))"
+      : paymentType
+        ? "mp.amtthismth"
+        : "mc.his_netmth";
+    // Location: a cost-centre code, or "DSA" = staff with no location
+    const noLocation = location === NO_LOCATION;
+    const locationSql = noLocation
+      ? "AND (we.Location IS NULL OR TRIM(we.Location) = '')"
+      : location
+        ? "AND we.Location = ?"
+        : "";
 
     // Determine which databases to query
     let databasesToQuery = [];
@@ -108,7 +142,7 @@ class ReportService {
               we.bankbranch,
               bnk.branchname as bank_branch_name,
               COUNT(DISTINCT we.empl_id) as employee_count,
-              ROUND(SUM(${paymentType ? "mp.amtthismth" : "mc.his_netmth"}), 2) as total_net
+              ROUND(SUM(${amountExpr}), 2) as total_net
             FROM py_wkemployees we
             CROSS JOIN (SELECT ord, mth FROM py_stdrate WHERE type = 'BT05') sr
             INNER JOIN py_mastercum mc ON mc.his_empno = we.empl_id AND mc.his_type = sr.mth
@@ -119,17 +153,17 @@ class ReportService {
               ${year ? "AND sr.ord = ?" : ""}
               ${month ? "AND sr.mth = ?" : ""}
               ${bankName ? "AND we.Bankcode = ?" : ""}
-              ${location ? "AND we.Location = ?" : ""}
+              ${locationSql}
             GROUP BY sr.ord, sr.mth, we.Bankcode, we.bankbranch, bnk.branchname
             ORDER BY we.Bankcode, we.bankbranch
           `;
 
           const params = [];
-          if (paymentType) params.push(paymentType);
+          params.push(...ptParams);
           if (year) params.push(year);
           if (month) params.push(month);
           if (bankName) params.push(bankName);
-          if (location) params.push(location);
+          if (location && !noLocation) params.push(location);
 
           const [rows] = await pool.query(query, params);
 
@@ -154,7 +188,7 @@ class ReportService {
                 we.BankACNumber,
                 bnk.branchname as bank_branch_name,
                 ${isCbn ? "bnk.bankname as bank_name, bnk.cbn_code," : ""}
-                ROUND(${paymentType ? "mp.amtthismth" : "mc.his_netmth"}, 2) as total_net
+                ROUND(${amountExpr}, 2) as total_net
             FROM py_wkemployees we
             CROSS JOIN (SELECT ord, mth FROM py_stdrate WHERE type = 'BT05') sr
             INNER JOIN py_mastercum mc ON mc.his_empno = we.empl_id AND mc.his_type = sr.mth
@@ -166,16 +200,16 @@ class ReportService {
               ${year ? "AND sr.ord = ?" : ""}
               ${month ? "AND sr.mth = ?" : ""}
               ${bankName ? "AND we.Bankcode = ?" : ""}
-              ${location ? "AND we.Location = ?" : ""}
+              ${locationSql}
             ORDER BY we.Bankcode, we.bankbranch, tt.rank_order DESC, we.empl_id
           `;
 
           const params = [];
-          if (paymentType) params.push(paymentType);
+          params.push(...ptParams);
           if (year) params.push(year);
           if (month) params.push(month);
           if (bankName) params.push(bankName);
-          if (location) params.push(location);
+          if (location && !noLocation) params.push(location);
 
           const [rows] = await pool.query(query, params);
 
@@ -500,6 +534,7 @@ class ReportService {
 
   async getPaymentTypeName(code) {
     if (!code) return "";
+    if (code === DSS_SALARY) return DSS_SALARY_NAME;
     const [rows] = await pool.query(
       "SELECT elmDesc FROM py_elementtype WHERE PaymentType = ? LIMIT 1",
       [code],
@@ -509,6 +544,7 @@ class ReportService {
 
   async getLocationName(locationCode) {
     if (!locationCode) return "";
+    if (locationCode === NO_LOCATION) return NO_LOCATION_NAME;
     const [rows] = await pool.query(
       `SELECT COALESCE(unitdesc, ?) AS location_name
        FROM ac_costcentre

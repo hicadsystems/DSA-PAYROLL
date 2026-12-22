@@ -90,6 +90,7 @@
         <select id="locationFilter" name="location"
           class="w-full bg-transparent border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent">
           <option value="">All Locations</option>
+          <option value="__NONE__">DSA (staff with no location)</option>
         </select>
       </div>
       <div>
@@ -97,6 +98,7 @@
         <select id="paymentTypeFilter" name="paymentType"
           class="w-full bg-transparent border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent">
           <option value="">Net Pay (all payments)</option>
+          <option value="DSS_SALARY">DSS Salary (Consolidated + DSS Allowance &minus; all deductions)</option>
         </select>
       </div>
     </div>
@@ -332,7 +334,7 @@
     try {
       const locSelect = document.getElementById("locationFilter") || locationFilter;
       const locations = Array.isArray(result.data.locations) ? result.data.locations : [];
-      locSelect.innerHTML = '<option value="">All Locations</option>';
+      locSelect.innerHTML = '<option value="">All Locations</option><option value="__NONE__">DSA (staff with no location)</option>';
       locations.forEach(location => {
         if (!location || location.location_code == null) return;
         const option = document.createElement('option');
@@ -620,7 +622,7 @@
       const result = await response.json();
       const sel = document.getElementById("paymentTypeFilter");
       if (!sel || !result || !Array.isArray(result.data)) return;
-      sel.innerHTML = '<option value="">Net Pay (all payments)</option>';
+      sel.innerHTML = '<option value="">Net Pay (all payments)</option><option value="DSS_SALARY">DSS Salary (Consolidated + DSS Allowance &minus; all deductions)</option>';
       result.data.forEach(pt => {
         if (!pt || !pt.code) return;
         const option = document.createElement('option');
