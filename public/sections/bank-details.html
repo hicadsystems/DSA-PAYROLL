@@ -512,10 +512,12 @@
     try {
       if (editingBankIndex !== null) {
         //Update via PUT
-        const { bankcode, branchcode } = bankData[editingBankIndex];
+        // The record's own codes, kept when Edit was clicked: the list may
+        // have been reloaded or paged since, so its index can't be trusted.
+        const { bankcode, branchcode } = editingBankIndex;
         const token = localStorage.getItem("token");
 
-        const res = await auth.fetchWithAuth(`/api/${bankcode}/${branchcode}`, {
+        const res = await auth.fetchWithAuth(`/api/${encodeURIComponent(bankcode)}/${encodeURIComponent(branchcode)}`, {
           method: "PUT",
           headers: {
             "Content-Type": "application/json",
@@ -665,7 +667,7 @@
     document.getElementById("cbnCode").value = item.cbn_code;
     document.getElementById("cbnBranch").value = item.cbn_branch;
 
-    editingBankIndex = index;
+    editingBankIndex = { bankcode: item.bankcode, branchcode: item.branchcode };
     document.getElementById("bankCode").disabled = true;
     document.getElementById("branchCode").disabled = true;
     bankForm.classList.remove("hidden");
