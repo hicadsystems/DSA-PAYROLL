@@ -44,7 +44,12 @@ class ReportService {
     const isCbn = filters.cbnFormat === "true" || filters.cbnFormat === true;
     // One payment type (e.g. PT312) instead of net pay: that element's amount
     // this month, for staff calculated this month who were paid it.
-    const paymentType = String(filters.paymentType || "").trim();
+    // One or more payment types ("PT302" or "PT302,PT312"); DSS Salary is
+    // chosen on its own.
+    const paymentTypes = [...new Set(String(filters.paymentType || "")
+      .split(",").map((t) => t.trim()).filter(Boolean))];
+    const paymentType = paymentTypes.includes(DSS_SALARY) ? DSS_SALARY : paymentTypes.join(",");
+    const multiType = !paymentTypes.includes(DSS_SALARY) && paymentTypes.length > 1;
     // DSS Salary: consolidated pay + DSS allowance this month, minus every
     // deduction and loan (PR/PL) and the month's tax. Only staff who were
     // paid consolidated pay or the DSS allowance this month are listed.
@@ -58,9 +63,9 @@ class ReportService {
             GROUP BY his_empno
          ) mp ON mp.his_empno = we.empl_id AND mp.pay > 0`
       : paymentType
-        ? "INNER JOIN py_masterpayded mp ON mp.his_empno = we.empl_id AND mp.his_type = ? AND mp.amtthismth > 0"
+        ? `INNER JOIN py_masterpayded mp ON mp.his_empno = we.empl_id AND mp.his_type IN (${paymentTypes.map(() => "?").join(", ")}) AND mp.amtthismth > 0`
         : "";
-    const ptParams = isDssSalary ? [...DSS_SALARY_PAY] : paymentType ? [paymentType] : [];
+    const ptParams = isDssSalary ? [...DSS_SALARY_PAY] : paymentType ? [...paymentTypes] : [];
     const amountExpr = isDssSalary
       ? "(mp.pay - mp.deductions - COALESCE(mc.his_taxmth, 0))"
       : paymentType
@@ -188,6 +193,7 @@ class ReportService {
                 we.BankACNumber,
                 bnk.branchname as bank_branch_name,
                 ${isCbn ? "bnk.bankname as bank_name, bnk.cbn_code," : ""}
+                ${paymentType && !isDssSalary ? "mp.his_type as pay_type," : ""}
                 ROUND(${amountExpr}, 2) as total_net
             FROM py_wkemployees we
             CROSS JOIN (SELECT ord, mth FROM py_stdrate WHERE type = 'BT05') sr
@@ -201,7 +207,7 @@ class ReportService {
               ${month ? "AND sr.mth = ?" : ""}
               ${bankName ? "AND we.Bankcode = ?" : ""}
               ${locationSql}
-            ORDER BY we.Bankcode, we.bankbranch, tt.rank_order DESC, we.empl_id
+            ORDER BY we.Bankcode, we.bankbranch, tt.rank_order DESC, we.empl_id${paymentType && !isDssSalary ? ", mp.his_type" : ""}
           `;
 
           const params = [];
@@ -212,6 +218,16 @@ class ReportService {
           if (location && !noLocation) params.push(location);
 
           const [rows] = await pool.query(query, params);
+
+          // Each row's payment type name (several types: one row per type)
+          if (paymentType && !isDssSalary && rows.length) {
+            const names = await this.getPaymentTypeNames(paymentTypes);
+            rows.forEach((r) => {
+              r.pay_type_name = names[r.pay_type] || r.pay_type;
+              // normal schedule: show which payment each row is for
+              if (multiType && !isCbn) r.fullname = `${r.fullname} (${r.pay_type})`;
+            });
+          }
 
           // Add class identifier to each row
           allResults.push({
@@ -532,9 +548,28 @@ class ReportService {
     return rows;
   }
 
+  // code -> description, for a list of payment type codes
+  async getPaymentTypeNames(codes) {
+    const list = [...new Set((codes || []).filter(Boolean))];
+    if (!list.length) return {};
+    const [rows] = await pool.query(
+      `SELECT PaymentType, elmDesc FROM py_elementtype WHERE PaymentType IN (${list.map(() => "?").join(", ")})`,
+      list,
+    );
+    const out = {};
+    rows.forEach((r) => {
+      out[String(r.PaymentType).trim()] = String(r.elmDesc || "").trim() || String(r.PaymentType).trim();
+    });
+    return out;
+  }
+
   async getPaymentTypeName(code) {
     if (!code) return "";
-    if (code === DSS_SALARY) return DSS_SALARY_NAME;
+    const codes = String(code).split(",").map((t) => t.trim()).filter(Boolean);
+    if (codes.includes(DSS_SALARY)) return DSS_SALARY_NAME;
+    // several types: their codes, e.g. "PT302 + PT312" (each CBN row names its own)
+    if (codes.length > 1) return codes.join(" + ");
+    code = codes[0];
     const [rows] = await pool.query(
       "SELECT elmDesc FROM py_elementtype WHERE PaymentType = ? LIMIT 1",
       [code],

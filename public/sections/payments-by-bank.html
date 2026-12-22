@@ -94,12 +94,27 @@
         </select>
       </div>
       <div>
-        <label for="paymentTypeFilter" class="block text-sm font-medium mb-1">Payment Type</label>
-        <select id="paymentTypeFilter" name="paymentType"
-          class="w-full bg-transparent border border-blue-500 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent">
-          <option value="">Net Pay (all payments)</option>
-          <option value="DSS_SALARY">DSS Salary (Consolidated + DSS Allowance &minus; all deductions)</option>
-        </select>
+        <label for="ptPickerBtn" class="block text-sm font-medium mb-1">Payment Type</label>
+        <!-- comma-separated codes; "" = net pay, "DSS_SALARY" = DSS Salary -->
+        <input type="hidden" id="paymentTypeFilter" name="paymentType" value="">
+        <div id="ptPicker" style="position:relative">
+          <button type="button" id="ptPickerBtn"
+            class="w-full bg-transparent border border-blue-500 rounded px-3 py-2"
+            style="display:flex;justify-content:space-between;align-items:center;text-align:left;gap:8px">
+            <span id="ptPickerLabel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Net Pay (all payments)</span>
+            <span aria-hidden="true">&#9662;</span>
+          </button>
+          <div id="ptPickerPanel"
+            style="display:none;position:absolute;z-index:40;left:0;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid #93c5fd;border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.15);max-height:320px;overflow-y:auto;padding:6px 0;font-size:14px">
+            <label style="display:flex;gap:8px;align-items:center;padding:5px 12px;cursor:pointer">
+              <input type="radio" name="ptMode" value="" checked> Net Pay (all payments)</label>
+            <label style="display:flex;gap:8px;align-items:center;padding:5px 12px;cursor:pointer">
+              <input type="radio" name="ptMode" value="DSS_SALARY"> DSS Salary (Consolidated + DSS Allowance &minus; all deductions)</label>
+            <div style="border-top:1px solid #e5e7eb;margin:6px 0"></div>
+            <div style="font-size:12px;color:#6b7280;padding:0 12px 4px">Allowances: tick one or more</div>
+            <div id="ptPickerList"></div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -593,8 +608,7 @@
     toggleSpecificClassSelect();
     cbnFormatCheck.checked = false;
     toggleCbnFormat();
-    const ptSel = document.getElementById("paymentTypeFilter");
-    if (ptSel) ptSel.value = "";
+    setPaymentTypes([]);
   });
 
   // CBN Format replaces the Summary option: hide it while ticked
@@ -611,7 +625,45 @@
   });
   cbnFormatCheck.addEventListener("change", toggleCbnFormat);
 
-  // Payment types (payments only), for paying one element instead of net pay
+  // Payment types: Net Pay, DSS Salary, or one or more allowances (one row
+  // per person per allowance, one total). The chosen codes go in the hidden
+  // #paymentTypeFilter as a comma-separated list.
+  const ptNames = {};
+  function ptPanel() { return document.getElementById("ptPickerPanel"); }
+  function setPaymentTypes(codes) {
+    const list = (codes || []).filter(Boolean);
+    const hidden = document.getElementById("paymentTypeFilter");
+    if (hidden) hidden.value = list.join(",");
+    const mode = list.length === 1 && list[0] === "DSS_SALARY" ? "DSS_SALARY" : (list.length ? null : "");
+    document.querySelectorAll('#ptPickerPanel input[name="ptMode"]').forEach(r => { r.checked = mode !== null && r.value === mode; });
+    document.querySelectorAll('#ptPickerList input[type="checkbox"]').forEach(c => { c.checked = mode === null && list.includes(c.value); });
+    const label = document.getElementById("ptPickerLabel");
+    if (label) {
+      label.textContent = !list.length ? "Net Pay (all payments)"
+        : mode === "DSS_SALARY" ? "DSS Salary"
+        : list.length === 1 ? `${list[0]} - ${ptNames[list[0]] || ""}`.replace(/ - $/, "")
+        : `${list.join(", ")} (${list.length} allowances)`;
+    }
+  }
+  function tickedAllowances() {
+    return [...document.querySelectorAll('#ptPickerList input[type="checkbox"]')].filter(c => c.checked).map(c => c.value);
+  }
+  (function wirePicker() {
+    const btn = document.getElementById("ptPickerBtn");
+    const panel = ptPanel();
+    if (!btn || !panel) return;
+    btn.addEventListener("click", () => { panel.style.display = panel.style.display === "none" ? "block" : "none"; });
+    document.addEventListener("click", (e) => {
+      const picker = document.getElementById("ptPicker");
+      if (picker && !picker.contains(e.target)) { const p = ptPanel(); if (p) p.style.display = "none"; }
+    });
+    panel.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.name === "ptMode") setPaymentTypes(t.value ? [t.value] : []);
+      else if (t.type === "checkbox") setPaymentTypes(tickedAllowances());
+    });
+  })();
+
   async function loadPaymentTypes() {
     try {
       const token = localStorage.getItem('token');
@@ -620,16 +672,23 @@
       });
       if (!response.ok) return;
       const result = await response.json();
-      const sel = document.getElementById("paymentTypeFilter");
-      if (!sel || !result || !Array.isArray(result.data)) return;
-      sel.innerHTML = '<option value="">Net Pay (all payments)</option><option value="DSS_SALARY">DSS Salary (Consolidated + DSS Allowance &minus; all deductions)</option>';
+      const box = document.getElementById("ptPickerList");
+      if (!box || !result || !Array.isArray(result.data)) return;
+      const keep = (document.getElementById("paymentTypeFilter")?.value || "").split(",").filter(Boolean);
+      box.innerHTML = "";
       result.data.forEach(pt => {
         if (!pt || !pt.code) return;
-        const option = document.createElement('option');
-        option.value = String(pt.code);
-        option.textContent = `${pt.code} - ${String(pt.description || '').trim()}`;
-        sel.appendChild(option);
+        const code = String(pt.code);
+        ptNames[code] = String(pt.description || '').trim();
+        const row = document.createElement('label');
+        row.style.cssText = "display:flex;gap:8px;align-items:center;padding:4px 12px;cursor:pointer";
+        const cb = document.createElement('input');
+        cb.type = "checkbox"; cb.value = code;
+        row.appendChild(cb);
+        row.appendChild(document.createTextNode(`${code} - ${ptNames[code]}`));
+        box.appendChild(row);
       });
+      setPaymentTypes(keep);
     } catch (e) { console.error('Error loading payment types:', e); }
   }
 
