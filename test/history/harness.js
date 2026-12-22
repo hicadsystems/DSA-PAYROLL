@@ -158,6 +158,8 @@ const SCENARIOS = [
     [{ ...base, summaryOnly: "false", cbnFormat: "true", paymentType: "PT312", location: "LOC1" }],
     [{ ...base, summaryOnly: "true", paymentType: "PT312" }],
     [{ ...base, summaryOnly: "false", cbnFormat: "true", paymentType: "DSS_SALARY", location: "LOC1" }],
+    [{ ...base, summaryOnly: "false", cbnFormat: "true", paymentType: "PT302,PT312", location: "LOC1" }],
+    [{ ...base, summaryOnly: "true", paymentType: "PT302,PT312" }],
     [{ ...base, summaryOnly: "true", paymentType: "DSS_SALARY", location: "__NONE__" }],
     [{ ...base, summaryOnly: "false", location: "__NONE__" }],
     [{ ...base, summaryOnly: "true", bankName: "011" }],

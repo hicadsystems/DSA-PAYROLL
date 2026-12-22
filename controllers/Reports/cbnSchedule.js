@@ -114,6 +114,7 @@ function flattenRows(data, isMultiClass) {
     name: str(r.fullname).replace(/\s+/g, " "),
     account: str(r.BankACNumber),
     amount: round2(r.total_net),
+    payTypeName: str(r.pay_type_name),
   }));
   // Stable sort by bank name: staff keep the report's order inside each bank
   return rows
@@ -367,9 +368,10 @@ function letterNames(filters) {
   };
 }
 
-function letterDescription(filters) {
-  // One payment type chosen: "PMT of <payment type> for the Month of Dec 26"
-  const typeName = str(filters.paymentTypeName);
+function letterDescription(filters, row) {
+  // Payment type(s) chosen: "PMT of <payment type> for the Month of Dec 26",
+  // naming each row's own payment type when several were picked.
+  const typeName = str(row && row.payTypeName) || str(filters.paymentTypeName);
   if (typeName) {
     const m = MONTHS[(parseInt(filters.month, 10) || 0) - 1] || "";
     const mon = m ? m.charAt(0) + m.slice(1, 3).toLowerCase() : "";
@@ -481,9 +483,8 @@ function addLetterSheet(workbook, exporter, rows, filters, profile) {
   ws.getRow(r).height = 30;
   const headRow = r;
   r++;
-  const description = letterDescription(filters);
   rows.forEach((row, i) => {
-    const vals = [i + 1, row.bank, row.code, row.name, row.account, row.amount, description];
+    const vals = [i + 1, row.bank, row.code, row.name, row.account, row.amount, letterDescription(filters, row)];
     vals.forEach((v, c) => {
       const x = ws.getCell(r, c + 1);
       x.value = v;
@@ -603,10 +604,9 @@ async function sendPdf(controller, rows, filters, req, res) {
   if (isLetter) {
     // DSA letter: the beneficiaries are listed in the letter itself, with the
     // signature and thumb print blocks under them (names typed at print).
-    const description = letterDescription(filters);
     templateData.letterList = rows.map((r, i) => ({
       sn: i + 1, bank: r.bank, code: r.code, name: r.name, account: r.account,
-      amount: plainAmount(r.amount), description,
+      amount: plainAmount(r.amount), description: letterDescription(filters, r),
     }));
     templateData.letterTotal = plainAmount(total);
     Object.assign(templateData, letterNames(filters));
