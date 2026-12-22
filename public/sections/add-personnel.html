@@ -3509,4 +3509,77 @@ window.PersonnelAPI = {
 document.addEventListener('DOMContentLoaded', () => {
   setCreateMode();
 });
+
+// ── Bank Branch follows Bank Code ──────────────────────────────────────────
+// Only the branches of the chosen bank are offered. Bank codes are listed
+// once each. A branch already set (editing) is kept when it belongs to the
+// chosen bank.
+(function bankBranchByBank() {
+  let bankRows = null;
+  const norm = (v) => String(v == null ? "" : v).trim().replace(/^0+(?=.)/, "");
+  const codeSel = () => document.getElementById("bankcode");
+  const branchSel = () => document.getElementById("bankbranch");
+
+  function applyBranches() {
+    const code = codeSel(), branch = branchSel();
+    if (!bankRows || !code || !branch) return;
+    const keep = branch.value;
+    const bank = norm(code.value);
+    // no bank chosen yet: every branch (an edit may set the branch first)
+    const rows = bank ? bankRows.filter((r) => norm(r.bankcode) === bank) : bankRows;
+    branch.innerHTML = '<option value="">Select Bank Branch</option>';
+    rows.forEach((r) => {
+      const o = document.createElement("option");
+      o.value = r.branchcode;
+      o.textContent = r.branchname;
+      branch.appendChild(o);
+    });
+    if (keep && rows.some((r) => String(r.branchcode) === String(keep))) branch.value = keep;
+  }
+
+  function dedupeBankCodes() {
+    const code = codeSel();
+    if (!bankRows || !code) return;
+    const keep = code.value;
+    const seen = new Set();
+    code.innerHTML = '<option value="">Select Bank Code</option>';
+    bankRows.forEach((r) => {
+      const k = norm(r.bankcode);
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      const o = document.createElement("option");
+      o.value = r.bankcode;
+      o.textContent = r.bankname;
+      code.appendChild(o);
+    });
+    if (keep) code.value = keep;
+  }
+
+  document.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t && (t.id === "bankcode" || (t.closest && t.closest("#bankcode")))) applyBranches();
+  });
+
+  (async () => {
+    try {
+      const token = localStorage.getItem("token");
+      const res = await auth.fetchWithAuth("/reference/bankbranch", {
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!Array.isArray(data)) return;
+      bankRows = data;
+      // wait for the form's own dropdown loading to finish, then take over
+      for (let i = 0; i < 40; i++) {
+        const b = branchSel();
+        if (b && b.options && b.options.length > 1) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      dedupeBankCodes();
+      applyBranches();
+    } catch (err) {
+      console.error("Bank branch list:", err);
+    }
+  })();
+})();
 </script>
